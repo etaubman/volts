@@ -64,8 +64,8 @@ This is the developer guide for product v0.1.4 (35804e91) and the current guide 
 - [Operations console](https://volts.ethantaubman.com/#console): The console reads the client WebSocket and the admin HTTP listener.
 - [Console screenshots](https://volts.ethantaubman.com/#screens): Eight console screenshots from an isolated development broker.
 - [Performance](https://volts.ethantaubman.com/#performance): Recorded WSL2 measurements, methods and CSV archives.
-- [Roadmap](https://volts.ethantaubman.com/#roadmap): Tagged releases through v0.1.4 and remaining qualification gates.
 - [Changelog](https://volts.ethantaubman.com/#changelog): Release notes for Volts, starting with v0.1.4.
 - [About this guide](https://volts.ethantaubman.com/#about): Developer documentation for Volts JSON v1 and broker operation.
+- [Roadmap](https://volts.ethantaubman.com/#roadmap): Planned Desk Performance, Enhancements 05–15 and VOLTS Connect work. Status comes from this file. Measured results stay empty until a sourced number is recorded.
 
 Includes the [MIT License](https://volts.ethantaubman.com/LICENSE.txt) and font notices.

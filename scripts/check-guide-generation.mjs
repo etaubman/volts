@@ -15,6 +15,7 @@ const tracked = [
   "website/data/generated-pages.json",
   "website/data/api-inventory.json",
   "website/data/api-examples.json",
+  "ROADMAP.md",
 ];
 
 function run(script) {
@@ -39,9 +40,11 @@ for (const path of tracked) before[path] = await readFile(join(root, path), "utf
 
 run("scripts/render-docs-pages.mjs");
 run("scripts/rewrite-docs.mjs");
+run("scripts/check-roadmap.mjs");
 const first = await digest();
 run("scripts/render-docs-pages.mjs");
 run("scripts/rewrite-docs.mjs");
+run("scripts/check-roadmap.mjs");
 const second = await digest();
 if (first !== second) {
   console.error("Guide generation is not deterministic");

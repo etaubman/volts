@@ -1,5 +1,6 @@
 // Rebuild navigation, home, generated chapters, use cases and llms exports.
 import { readFile, writeFile } from "node:fs/promises";
+import { loadRoadmap, renderRoadmapBody, renderRoadmapMarkdown } from "./roadmap-page.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -13,6 +14,7 @@ const globalNav = {
   "API reference": "api",
   Architecture: "architecture",
   Operations: "operations",
+  Roadmap: "roadmap",
 };
 
 const aliases = {
@@ -26,6 +28,20 @@ const aliases = {
   "examples/java-orders": "examples/java-readings",
   "examples/csharp-orders": "examples/csharp-readings",
   "examples/javascript-orders": "examples/javascript-readings",
+  "roadmap/roadmap-packages": "roadmap/overview",
+  "roadmap/roadmap-desk-performance": "roadmap/desk-foundation",
+  "roadmap/roadmap-enhancements": "roadmap/perf-baseline",
+  "roadmap/roadmap-cadence": "roadmap",
+  "roadmap/roadmap-shipped": "changelog",
+  "roadmap/roadmap-v010": "changelog",
+  "roadmap/roadmap-v011": "changelog",
+  "roadmap/roadmap-v012": "changelog",
+  "roadmap/roadmap-v013": "changelog",
+  "roadmap/roadmap-v014": "changelog",
+  "roadmap/roadmap-upcoming": "roadmap",
+  "roadmap/roadmap-v015": "roadmap",
+  "roadmap/roadmap-v016": "roadmap",
+  "roadmap/roadmap-v020": "performance",
 };
 
 const chapters = [
@@ -80,9 +96,9 @@ const chapters = [
   ["console", "Operations", "Operations console"],
   ["screens", "Operations", "Console screenshots"],
   ["performance", "Operations", "Performance"],
-  ["roadmap", "Operations", "Roadmap"],
   ["changelog", "Operations", "Changelog"],
   ["about", "Operations", "About this guide"],
+  ["roadmap", "Roadmap", "Roadmap"],
 ];
 
 const leads = {
@@ -111,7 +127,7 @@ const leads = {
   rust: "Open a Rust failover session, publish one document, and match the live event.",
   binary: "Decode the golden flux.bin.v1 fixture before using a binary adapter.",
   performance: "Recorded WSL2 measurements, methods and CSV archives.",
-  roadmap: "Tagged releases through v0.1.4 and remaining qualification gates.",
+  roadmap: "Planned Desk Performance, Enhancements 05–15 and VOLTS Connect work. Status comes from this file. Measured results stay empty until a sourced number is recorded.",
   console: "The console reads the client WebSocket and the admin HTTP listener.",
   screens: "Eight console screenshots from an isolated development broker.",
   configuration: "Set bind addresses, storage mode and readiness checks.",
@@ -614,6 +630,7 @@ await session.send({ op: "PUBLISH", rid: "edit-1", topic: "docs", key: "note-1",
 };
 
 const generated = JSON.parse(await read("website/data/generated-pages.json"));
+const roadmapData = await loadRoadmap(root);
 let index = await read("website/index.html");
 index = index.replaceAll('href="https://volts.ethantaubman.com/llms.txt"', 'href="llms.txt"');
 index = index.replaceAll('href="https://volts.ethantaubman.com/llms-full.txt"', 'href="llms-full.txt"');
@@ -646,6 +663,8 @@ const proseFixes = [
   ["For an indicative reading,", "When the reader only needs the latest value,"],
   ["site.state", "desk.state"],
   ["then every later change in order.", "then later matching changes for that subscription. Filtering, conflation and a dropping consumer can omit frames."],
+  ['<a href="#roadmap/roadmap-v020">Stretch goals</a>', '<a href="#performance/scorecard">WSL2 scorecard</a>'],
+  ['Tagged releases are listed on the <a href="#roadmap">roadmap</a>.', 'Tagged releases are listed on the <a href="#changelog">changelog</a>.'],
 ];
 
 function normalizeChunk(chunk, key) {
@@ -759,11 +778,12 @@ const home = `<section class="page home" data-key="home" id="page-home">
   <p id="home-reference">Full steps: <a href="#quickstart">Install and run</a>. Then <a href="#first-reading">Publish and subscribe</a>.</p>
   </section>
 </div>
-<div class="hub">${["Get started", "Use cases", "Guides", "API reference", "Architecture", "Operations"].map((group) => `<section class="hub-group"><h3>${group}</h3>${chapters.filter((c) => c[1] === group && c[0] !== "home").map((c) => `<a href="#${c[0]}">${html(c[2])}<span>→</span></a>`).join("")}</section>`).join("")}</div>
+<div class="hub">${["Get started", "Use cases", "Guides", "API reference", "Architecture", "Operations", "Roadmap"].map((group) => `<section class="hub-group"><h3>${group}</h3>${chapters.filter((c) => c[1] === group && c[0] !== "home").map((c) => `<a href="#${c[0]}">${html(c[2])}<span>→</span></a>`).join("")}</section>`).join("")}</div>
 <div class="paper-index"><h2>Contents</h2>${chapters.filter((c) => c[0] !== "home").map((c, i) => `<a href="#${c[0]}"><b>${String(i + 1).padStart(2, "0")}</b>${html(c[2])}</a>`).join("")}</div>
 </section>`;
 
 const newPages = {
+  roadmap: renderRoadmapBody(roadmapData),
   "whats-new": `${codebox("Shell", "git log v0.1.4..main --oneline")}
 <p class="lead">Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.</p>
 <h2 id="whats-new-shipped">Shipped capabilities<a class="anchor" href="#whats-new/whats-new-shipped">#</a></h2>
@@ -980,7 +1000,7 @@ for (const [key, , title] of chapters) {
   if (extracted[key]) extracted[key] = normalizeChunk(retitle(extracted[key], key, title), key);
 }
 
-const groups = ["Get started", "Use cases", "Guides", "API reference", "Architecture", "Operations"];
+const groups = ["Get started", "Use cases", "Guides", "API reference", "Architecture", "Operations", "Roadmap"];
 const sidebar = groups.map((group) => {
   const links = chapters.filter((c) => c[1] === group).map((c) => `<a data-nav="${c[0]}" href="#${c[0]}">${html(c[2])}</a>`).join("");
   const extra = group === "Guides" ? `<div class="nav-examples" aria-label="SDK example languages"><a href="#examples/rust-readings">Rust</a><a href="#examples/typescript-readings">TypeScript</a><a href="#examples/python-readings">Python</a><a href="#examples/c-readings">C</a><a href="#examples/cpp-readings">C++</a><a href="#examples/java-readings">Java</a><a href="#examples/csharp-readings">C#</a><a href="#examples/javascript-readings">JavaScript</a></div>` : "";
@@ -1004,7 +1024,7 @@ ${eyebrow("home")}
 <p><a href="#home">Install and run</a> · <a href="#examples">Run SDK examples</a> · <a href="#about">About this guide</a></p></div>
 </article></section>`;
 
-index = index.replace(/<nav class="globalnav"[\s\S]*?<\/nav>/, `<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="quickstart">Get started</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#use-cases" data-global-nav="use-cases">Use cases</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#configuration" data-global-nav="operations">Operations</a></nav>`);
+index = index.replace(/<nav class="globalnav"[\s\S]*?<\/nav>/, `<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="quickstart">Get started</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#use-cases" data-global-nav="use-cases">Use cases</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#configuration" data-global-nav="operations">Operations</a><a href="#roadmap" data-global-nav="roadmap">Roadmap</a></nav>`);
 index = index.replace(/<aside class="rail"><nav aria-label="Guide chapters">[\s\S]*?<\/nav>/, `<aside class="rail"><nav aria-label="Guide chapters">\n${sidebar}\n</nav>`);
 const mainStart = index.indexOf('<main id="main"');
 const mainEnd = index.indexOf("</main>");
@@ -1151,4 +1171,5 @@ const from = previousFull.indexOf(start);
 const to = previousFull.indexOf(end);
 const preserved = from >= 0 && to > from ? previousFull.slice(from, to + end.length) : `${start}\n${end}`;
 await writeFile(new URL("website/llms-full.txt", root), full + "\n\n" + preserved + "\n");
+await writeFile(new URL("ROADMAP.md", root), renderRoadmapMarkdown(roadmapData));
 console.log(`Rewrote ${chapters.length} chapters`);

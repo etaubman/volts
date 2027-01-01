@@ -1,0 +1,2952 @@
+{
+  "page": {
+    "path": "#roadmap",
+    "title": "Roadmap",
+    "lead": "Planned Desk Performance, Enhancements 05–15 and VOLTS Connect work. Status comes from this file. Measured results stay empty until a sourced number is recorded."
+  },
+  "allowedStatuses": [
+    "Planned",
+    "In progress",
+    "Blocked",
+    "Shipped, behind flag",
+    "Default"
+  ],
+  "sequence": {
+    "notes": [
+      "Desk Performance P00–P02 run first. Tracks A–D then run in parallel.",
+      "VOLTS Connect platform, Kafka and HTTP run in parallel with Desk Performance.",
+      "Enhancements 05–15 start at P19 after Desk Performance.",
+      "SBE S00–S16 sit behind the codec_registry capability.",
+      "The Aeron and SBE adapter waits on F10 and on the SBE S-phases."
+    ],
+    "lanes": [
+      {
+        "id": "desk",
+        "title": "Desk Performance",
+        "steps": [
+          {
+            "id": "desk-foundation",
+            "label": "P00–P02 foundation",
+            "statusFrom": [
+              "P00",
+              "P01",
+              "P02"
+            ]
+          },
+          {
+            "id": "desk-a",
+            "label": "Track A · P03–P06",
+            "enhancement": "desk-1"
+          },
+          {
+            "id": "desk-b",
+            "label": "Track B · P07–P09",
+            "enhancement": "desk-2"
+          },
+          {
+            "id": "desk-c",
+            "label": "Track C · P10–P13",
+            "enhancement": "desk-3"
+          },
+          {
+            "id": "desk-d",
+            "label": "Track D · P14–P16",
+            "enhancement": "desk-4"
+          },
+          {
+            "id": "desk-integrate",
+            "label": "P17–P18 integrate",
+            "statusFrom": [
+              "P17",
+              "P18"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "connect",
+        "title": "VOLTS Connect",
+        "steps": [
+          {
+            "id": "connect-platform",
+            "label": "Platform F00–F13",
+            "enhancement": "connect-platform"
+          },
+          {
+            "id": "connect-kafka",
+            "label": "Kafka A01 · both",
+            "enhancement": "a01"
+          },
+          {
+            "id": "connect-http",
+            "label": "HTTP A11 · both",
+            "enhancement": "a11"
+          },
+          {
+            "id": "connect-aeron",
+            "label": "Aeron and SBE A02 · both",
+            "enhancement": "a02"
+          }
+        ]
+      },
+      {
+        "id": "perf",
+        "title": "Enhancements 05–15",
+        "steps": [
+          {
+            "id": "perf-baseline",
+            "label": "P19–P20 baseline",
+            "statusFrom": [
+              "P19",
+              "P20"
+            ]
+          },
+          {
+            "id": "perf-e05",
+            "label": "E05 codecs · SBE behind capability",
+            "enhancement": "e05"
+          },
+          {
+            "id": "perf-rest",
+            "label": "E06–E15 in parallel where dependencies allow",
+            "enhancement": "e06"
+          },
+          {
+            "id": "perf-integrate",
+            "label": "P54–P56 integrate",
+            "statusFrom": [
+              "P54",
+              "P55",
+              "P56"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "supporting": {
+    "deskFoundation": [
+      {
+        "id": "P00",
+        "title": "Pin checkout and establish ground truth",
+        "track": "Foundation",
+        "requires": [],
+        "status": "In progress",
+        "prs": [
+          {
+            "number": 272,
+            "url": "https://github.com/etaubman/volts/pull/272",
+            "merged": false,
+            "note": "Roadmap work"
+          }
+        ],
+        "gates": 3
+      },
+      {
+        "id": "P01",
+        "title": "Freeze opt-in behavior and observability",
+        "track": "Foundation",
+        "requires": [
+          "P00"
+        ],
+        "status": "In progress",
+        "prs": [
+          {
+            "number": 272,
+            "url": "https://github.com/etaubman/volts/pull/272",
+            "merged": false,
+            "note": "Roadmap work"
+          }
+        ],
+        "gates": 3
+      },
+      {
+        "id": "P02",
+        "title": "Build independent event, load and display oracles",
+        "track": "Foundation",
+        "requires": [
+          "P00",
+          "P01"
+        ],
+        "status": "Planned",
+        "prs": [],
+        "gates": 3
+      }
+    ],
+    "deskIntegration": [
+      {
+        "id": "P17",
+        "title": "Combine shared execution with timed output",
+        "track": "C+D",
+        "requires": [
+          "P13",
+          "P16"
+        ],
+        "status": "Planned",
+        "prs": [],
+        "gates": 3
+      },
+      {
+        "id": "P18",
+        "title": "Qualify the integrated broker and pilot rollback",
+        "track": "Integration",
+        "requires": [
+          "P06",
+          "P17"
+        ],
+        "status": "Planned",
+        "prs": [],
+        "gates": 3
+      }
+    ],
+    "perfBaseline": [
+      {
+        "id": "P19",
+        "title": "Freeze the integration baseline",
+        "track": "E00",
+        "requires": [],
+        "status": "Planned",
+        "prs": [],
+        "gates": 3
+      },
+      {
+        "id": "P20",
+        "title": "Build a common correctness and timing harness",
+        "track": "E00",
+        "requires": [
+          "P19"
+        ],
+        "status": "Planned",
+        "prs": [],
+        "gates": 3
+      }
+    ],
+    "perfIntegration": [
+      {
+        "id": "P54",
+        "title": "Integrate qualified feature combinations",
+        "track": "E00",
+        "requires": [
+          "P23",
+          "P26",
+          "P29",
+          "P32",
+          "P35",
+          "P38",
+          "P41",
+          "P44",
+          "P47",
+          "P50",
+          "P53",
+          "S16"
+        ],
+        "status": "Planned",
+        "prs": [],
+        "gates": 3
+      },
+      {
+        "id": "P55",
+        "title": "Conduct endurance, recovery and rollback drills",
+        "track": "E00",
+        "requires": [
+          "P54"
+        ],
+        "status": "Planned",
+        "prs": [],
+        "gates": 3
+      },
+      {
+        "id": "P56",
+        "title": "Issue an evidence-based release decision",
+        "track": "E00",
+        "requires": [
+          "P55"
+        ],
+        "status": "Planned",
+        "prs": [],
+        "gates": 3
+      }
+    ]
+  },
+  "enhancements": [
+    {
+      "id": "desk-1",
+      "name": "Multi-topic publish batching",
+      "gives": "Lets a publisher that declares independent topics stage work by topic while keeping same-topic order.",
+      "track": "Desk Performance A",
+      "direction": null,
+      "phaseRange": "P03–P06",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Publish independent topics without serialising unrelated owner lanes, while ordinary serial order stays the default.",
+      "how": "Preparation is separated from ordered release. Ready input is staged by topic, then independent owner lanes run concurrently. Journaled writes keep their receipt boundaries.",
+      "depends": [
+        "P01",
+        "P02"
+      ],
+      "flag": "dx_multi_topic_publish_v1",
+      "gates": {
+        "count": 13,
+        "href": "#roadmap/desk-1",
+        "label": "13 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P03",
+          "title": "Separate publish preparation from ordered release",
+          "track": "A",
+          "requires": [
+            "P01",
+            "P02"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P04",
+          "title": "Stage already available input by topic",
+          "track": "A",
+          "requires": [
+            "P03"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 4
+        },
+        {
+          "id": "P05",
+          "title": "Run independent owner lanes concurrently",
+          "track": "A",
+          "requires": [
+            "P04"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P06",
+          "title": "Qualify journaled writes and receipt boundaries",
+          "track": "A",
+          "requires": [
+            "P05"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "desk-2",
+      "name": "Event-driven live subscriptions",
+      "gives": "Wakes exact live queries and changefeeds from a complete commit signal instead of a periodic poll.",
+      "track": "Desk Performance B",
+      "direction": null,
+      "phaseRange": "P07–P09",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Deliver exact DX streams as soon as a complete generation is visible, with fairness and protected events preserved.",
+      "how": "The engine publishes a complete per-generation change signal. Workers drain retained history on that signal. Fairness, cancellation and protected delivery stay in force.",
+      "depends": [
+        "P01",
+        "P02"
+      ],
+      "flag": "dx_commit_wake",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/desk-2",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P07",
+          "title": "Publish a complete per-generation change signal",
+          "track": "B",
+          "requires": [
+            "P01",
+            "P02"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P08",
+          "title": "Drain exact DX streams without periodic polling",
+          "track": "B",
+          "requires": [
+            "P07"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P09",
+          "title": "Enforce fairness, cancellation and protected delivery",
+          "track": "B",
+          "requires": [
+            "P08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "desk-3",
+      "name": "Pre-serialization conflation with viewport batches",
+      "gives": "Sends opted-in replaceable state as timed viewport batches after conflating typed quote changes.",
+      "track": "Desk Performance C",
+      "direction": null,
+      "phaseRange": "P10–P13",
+      "status": "In progress",
+      "prs": [
+        {
+          "number": 285,
+          "url": "https://github.com/etaubman/volts/pull/285",
+          "merged": false,
+          "note": "P10 latest-state protocol"
+        }
+      ],
+      "goal": "Reduce serialization of intermediate replaceable quotes for opted-in viewport subscribers.",
+      "how": "A latest-state protocol is ratified first. Eligible quote changes conflate at a complete cut, then encode as atomic viewport batches. Exact subscriptions stay unchanged.",
+      "depends": [
+        "P01",
+        "P02",
+        "P09"
+      ],
+      "flag": "dx_view_batch_v1",
+      "gates": {
+        "count": 12,
+        "href": "#roadmap/desk-3",
+        "label": "12 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P10",
+          "title": "Ratify latest-state protocol and client compatibility",
+          "track": "C",
+          "requires": [
+            "P01",
+            "P02"
+          ],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 285,
+              "url": "https://github.com/etaubman/volts/pull/285",
+              "merged": false,
+              "note": "P10 latest-state protocol"
+            }
+          ],
+          "gates": 3
+        },
+        {
+          "id": "P11",
+          "title": "Conflate typed quote changes at a complete cut",
+          "track": "C",
+          "requires": [
+            "P09",
+            "P10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P12",
+          "title": "Encode and deliver atomic viewport batches",
+          "track": "C",
+          "requires": [
+            "P11"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P13",
+          "title": "Validate timing, viewport edits and critical traffic",
+          "track": "C",
+          "requires": [
+            "P12"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "desk-4",
+      "name": "Shared live queries",
+      "gives": "Shares one authorized evaluation and rank plan across matching live queries, with private delivery per subscriber.",
+      "track": "Desk Performance D",
+      "direction": null,
+      "phaseRange": "P14–P16",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Evaluate identical authorized live queries once, then deliver privately to each subscriber.",
+      "how": "A shadow registry proves plan identity. Matching subscribers share the source cursor and ranked evaluator. Slow members stay isolated.",
+      "depends": [
+        "P08",
+        "P09"
+      ],
+      "flag": "dx_share_plans",
+      "gates": {
+        "count": 10,
+        "href": "#roadmap/desk-4",
+        "label": "10 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P14",
+          "title": "Define safe shared-plan identity and lifecycle",
+          "track": "D",
+          "requires": [
+            "P08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 4
+        },
+        {
+          "id": "P15",
+          "title": "Share the source cursor and ranked evaluator",
+          "track": "D",
+          "requires": [
+            "P14"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P16",
+          "title": "Switch exact subscribers and isolate slow members",
+          "track": "D",
+          "requires": [
+            "P09",
+            "P15"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e05",
+      "name": "SBE and pluggable codecs",
+      "gives": "Adds an opt-in native SBE codec and a codec registry. Protobuf is a later adapter under the same registry.",
+      "track": "Enhancements 05–15 · E05",
+      "direction": null,
+      "phaseRange": "P21–P23, S00–S16",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Negotiate a native SBE body for eligible topics while JSON remains the default session codec.",
+      "how": "The codec registry binds operator-owned layouts. SBE S00–S16 implement the native profile behind an explicit capability. Protobuf stays a future adapter with its own semantic checks.",
+      "depends": [
+        "P20"
+      ],
+      "flag": "codec_registry",
+      "gates": {
+        "count": 63,
+        "href": "#roadmap/e05",
+        "label": "63 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P21",
+          "title": "Define and bind the codec registry",
+          "track": "E05",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S00",
+          "title": "Freeze the baseline and reproduce the controls",
+          "track": "E05",
+          "requires": [
+            "P21"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S01",
+          "title": "Freeze the VOLTS SBE profile and reference vectors",
+          "track": "E05",
+          "requires": [
+            "S00"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S02",
+          "title": "Build a bounded binary envelope reader and writer",
+          "track": "E05",
+          "requires": [
+            "S01"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S03",
+          "title": "Compile operator-owned layouts and lock schema identity",
+          "track": "E05",
+          "requires": [
+            "S01"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S04",
+          "title": "Implement the fixed-block codec and exact field adapter",
+          "track": "E05",
+          "requires": [
+            "S02",
+            "S03"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S05",
+          "title": "Negotiate the connection and bind authorized handles",
+          "track": "E05",
+          "requires": [
+            "S02",
+            "S03"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P22",
+          "title": "Connect typed data and transport-neutral bindings",
+          "track": "E05",
+          "requires": [
+            "P21",
+            "S05"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S06",
+          "title": "Integrate native publication with the single topic owner",
+          "track": "E05",
+          "requires": [
+            "S04",
+            "S05",
+            "P22"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 4
+        },
+        {
+          "id": "S07",
+          "title": "Deliver native snapshots, live rows and memory replay",
+          "track": "E05",
+          "requires": [
+            "S06"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 4
+        },
+        {
+          "id": "S08",
+          "title": "Bind filters and indexes to native fields",
+          "track": "E05",
+          "requires": [
+            "S07"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S09",
+          "title": "Enable mixed JSON and SBE with policy-safe conversion",
+          "track": "E05",
+          "requires": [
+            "S08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S10",
+          "title": "Extend views, viewports and critical-event delivery",
+          "track": "E05",
+          "requires": [
+            "S09"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S11",
+          "title": "Version native journal records and implement local receipt floors",
+          "track": "E05",
+          "requires": [
+            "S06"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S12",
+          "title": "Recover, checkpoint and replay across the storage boundary",
+          "track": "E05",
+          "requires": [
+            "S07",
+            "S08",
+            "S09",
+            "S11"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 4
+        },
+        {
+          "id": "S13",
+          "title": "Ship independently verified Rust and Java clients",
+          "track": "E05",
+          "requires": [
+            "S07",
+            "S09",
+            "S12"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S14",
+          "title": "Build paired performance instrumentation and enforce budgets",
+          "track": "E05",
+          "requires": [
+            "S04",
+            "S06",
+            "S07"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S15",
+          "title": "Qualify the standalone release and rehearse deployment",
+          "track": "E05",
+          "requires": [
+            "S10",
+            "S12",
+            "S13",
+            "S14"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P23",
+          "title": "Qualify mixed delivery and persistent compatibility",
+          "track": "E05",
+          "requires": [
+            "P22",
+            "S15"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "S16",
+          "title": "Extend explicit capability boundaries after standalone qualification",
+          "track": "E05",
+          "requires": [
+            "S15",
+            "P23"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e06",
+      "name": "Partitioning and core affinity",
+      "gives": "Runs bounded owner pools on assigned cores with explicit key partitions.",
+      "track": "Enhancements 05–15 · E06",
+      "direction": null,
+      "phaseRange": "P24–P26",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Commit independent partitions on core-affine owner pools without hashing a legacy ordered topic into visible sublogs.",
+      "how": "Partition identity and mailbox cost are modelled first. Owner pools then run with affinity. Transfers are fenced and explicit key partitions are proved.",
+      "depends": [
+        "P20"
+      ],
+      "flag": "owner_pool",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e06",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P24",
+          "title": "Model partition identity and mailbox cost",
+          "track": "E06",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P25",
+          "title": "Execute bounded core-affine owner pools",
+          "track": "E06",
+          "requires": [
+            "P24"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P26",
+          "title": "Fence transfers and prove explicit key partitions",
+          "track": "E06",
+          "requires": [
+            "P25"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e07",
+      "name": "Shared memory and Aeron IPC",
+      "gives": "Adds a Linux shared-memory session path and a qualified Aeron IPC comparison.",
+      "track": "Enhancements 05–15 · E07",
+      "direction": null,
+      "phaseRange": "P27–P29",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Offer an authenticated same-host transport that fails closed when IPC is unavailable.",
+      "how": "Linux rings and authenticated handoff are qualified first. Shared-memory sessions then route through the broker. Aeron IPC is compared after native TCP parity.",
+      "depends": [
+        "P20",
+        "P45",
+        "P47"
+      ],
+      "flag": "local_transport",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e07",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P27",
+          "title": "Qualify Linux rings and authenticated handoff",
+          "track": "E07",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P28",
+          "title": "Route shared-memory sessions through the broker",
+          "track": "E07",
+          "requires": [
+            "P27",
+            "P45"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P29",
+          "title": "Qualify Aeron IPC and full transport comparisons",
+          "track": "E07",
+          "requires": [
+            "P28",
+            "P47"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e08",
+      "name": "Columnar state",
+      "gives": "Keeps an exact-cut column replica beside authoritative rows for eligible scans.",
+      "track": "Enhancements 05–15 · E08",
+      "direction": null,
+      "phaseRange": "P30–P32",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Maintain columnar in-memory state at the same cut as the row engine.",
+      "how": "Column layouts and cut semantics are chosen first. Committed deltas publish immutable roots. Exact snapshots rebuild under pressure.",
+      "depends": [
+        "P20"
+      ],
+      "flag": "column_snapshot",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e08",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P30",
+          "title": "Choose column layouts and cut semantics",
+          "track": "E08",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P31",
+          "title": "Apply committed deltas and publish immutable roots",
+          "track": "E08",
+          "requires": [
+            "P30"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P32",
+          "title": "Route exact snapshots and rebuild under pressure",
+          "track": "E08",
+          "requires": [
+            "P31"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e09",
+      "name": "Zero-copy message lifecycle",
+      "gives": "Shares immutable payload bodies across fan-out and replay after ownership is proved.",
+      "track": "Enhancements 05–15 · E09",
+      "direction": null,
+      "phaseRange": "P33–P35",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Remove avoidable payload copies while keeping retention and lifetime bounds.",
+      "how": "Copies and ownership are inventoried first. Immutable payloads then move across owner and storage. Fan-out and replay share bodies only after that proof.",
+      "depends": [
+        "P20"
+      ],
+      "flag": "payload_lease",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e09",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P33",
+          "title": "Inventory payload copies and ownership",
+          "track": "E09",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P34",
+          "title": "Promote immutable payloads across owner and storage",
+          "track": "E09",
+          "requires": [
+            "P33"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P35",
+          "title": "Share fan-out and replay bodies safely",
+          "track": "E09",
+          "requires": [
+            "P34"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e10",
+      "name": "Incremental views",
+      "gives": "Maintains aggregates, joins and windows by delta and publishes revisioned materializations.",
+      "track": "Enhancements 05–15 · E10",
+      "direction": null,
+      "phaseRange": "P36–P38",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Keep materialized views current by applying source deltas instead of rebuilding from scratch.",
+      "how": "Revisioned materializations are registered first. Aggregates, joins and windows then update by delta. Published revisions recover and retire under the existing cut contract.",
+      "depends": [
+        "P20"
+      ],
+      "flag": "materialized_plan",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e10",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P36",
+          "title": "Register revisioned materializations",
+          "track": "E10",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P37",
+          "title": "Maintain aggregates, joins and windows by delta",
+          "track": "E10",
+          "requires": [
+            "P36"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P38",
+          "title": "Publish, recover and retire materialized revisions",
+          "track": "E10",
+          "requires": [
+            "P37"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e11",
+      "name": "Adaptive WAL group commit",
+      "gives": "Allows bounded early group commit while keeping the existing receipt rules.",
+      "track": "Enhancements 05–15 · E11",
+      "direction": null,
+      "phaseRange": "P39–P41",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Decide durable sync earlier under load without changing receipt semantics.",
+      "how": "Durable boundaries and static policy are traced first. Bounded early group commit follows. Crash and overload tests prove persistence.",
+      "depends": [
+        "P20"
+      ],
+      "flag": "adaptive_sync",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e11",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P39",
+          "title": "Trace durable boundaries and static policy",
+          "track": "E11",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P40",
+          "title": "Implement bounded early group commit",
+          "track": "E11",
+          "requires": [
+            "P39"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P41",
+          "title": "Prove persistence under crashes and overload",
+          "track": "E11",
+          "requires": [
+            "P40"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e12",
+      "name": "SIMD filtering",
+      "gives": "Runs eligible column filters with guarded vector kernels after scalar masks match.",
+      "track": "Enhancements 05–15 · E12",
+      "direction": null,
+      "phaseRange": "P42–P44",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Accelerate eligible scans with vector kernels that fall back to scalar masks.",
+      "how": "Scalar mask programs compile first. Guarded vector kernels follow. Dispatch then selects a kernel by workload and CPU capability.",
+      "depends": [
+        "P32"
+      ],
+      "flag": "vector_scan",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e12",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P42",
+          "title": "Compile scalar mask programs",
+          "track": "E12",
+          "requires": [
+            "P32"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P43",
+          "title": "Introduce guarded vector kernels",
+          "track": "E12",
+          "requires": [
+            "P42"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P44",
+          "title": "Select kernels by workload and capability",
+          "track": "E12",
+          "requires": [
+            "P43"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e13",
+      "name": "Native framed TCP",
+      "gives": "Adds a length-delimited TCP session that reuses the existing semantic decoder.",
+      "track": "Enhancements 05–15 · E13",
+      "direction": null,
+      "phaseRange": "P45–P47",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Offer native framed TCP with the same session semantics as the JSON WebSocket.",
+      "how": "The semantic session and stream decoder are extracted first. TCP, TLS and the Rust client connect next. Stream parity is proved against WebSocket.",
+      "depends": [
+        "P20"
+      ],
+      "flag": "tcp_session",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e13",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P45",
+          "title": "Extract the semantic session and stream decoder",
+          "track": "E13",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P46",
+          "title": "Connect TCP, TLS and Rust client",
+          "track": "E13",
+          "requires": [
+            "P45"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P47",
+          "title": "Prove stream parity and transport economics",
+          "track": "E13",
+          "requires": [
+            "P46"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e14",
+      "name": "Adaptive batching and backpressure",
+      "gives": "Adapts ready-prefix drains and admission from measured pressure, including persistence and desk traffic.",
+      "track": "Enhancements 05–15 · E14",
+      "direction": null,
+      "phaseRange": "P48–P50",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Keep credit, fairness and recovery stable when batching adapts to load.",
+      "how": "Pressure is measured and policy is simulated first. Ready-prefix drains and admission then adapt. Persistence and desk traffic are proved together.",
+      "depends": [
+        "P20",
+        "P41"
+      ],
+      "flag": "adaptive_budget",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e14",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P48",
+          "title": "Measure pressure and simulate policy",
+          "track": "E14",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P49",
+          "title": "Adapt ready-prefix drains and admission",
+          "track": "E14",
+          "requires": [
+            "P48"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P50",
+          "title": "Stabilize batching with persistence and desk traffic",
+          "track": "E14",
+          "requires": [
+            "P49",
+            "P41"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "e15",
+      "name": "Hardware-aware profiles",
+      "gives": "Applies a host-specific placement profile from a topology and capability manifest.",
+      "track": "Enhancements 05–15 · E15",
+      "direction": null,
+      "phaseRange": "P51–P53",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Place roles from measured host limits without granting new write capabilities.",
+      "how": "A topology and capability manifest is built first. Role-aware placement follows. Host-specific profiles are then validated, with portable fallback.",
+      "depends": [
+        "P20",
+        "P25"
+      ],
+      "flag": "placement_profile",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/e15",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "P51",
+          "title": "Build a reproducible topology and capability manifest",
+          "track": "E15",
+          "requires": [
+            "P20"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P52",
+          "title": "Apply role-aware placement and bounded profiles",
+          "track": "E15",
+          "requires": [
+            "P51",
+            "P25"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "P53",
+          "title": "Validate host-specific profiles",
+          "track": "E15",
+          "requires": [
+            "P52"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        }
+      ]
+    },
+    {
+      "id": "connect-platform",
+      "name": "VOLTS Connect platform",
+      "gives": "Provides the shared connector runtime, contracts, recovery store and operator surfaces for adapters.",
+      "track": "VOLTS Connect",
+      "direction": null,
+      "phaseRange": "F00–F13",
+      "status": "In progress",
+      "prs": [],
+      "goal": "Ship a separate opt-in connector platform that moves data between providers and VOLTS.",
+      "how": "F00 pins the baseline. Shared contracts, inbox, writer, reader and runtime follow. F12 is the first reference distribution. F13 qualifies the full adapter portfolio.",
+      "depends": [],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 28,
+        "href": "#roadmap/connect-platform",
+        "label": "28 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "F00",
+          "title": "Pin the baseline and reconcile drift",
+          "track": "Platform",
+          "requires": [],
+          "status": "In progress",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F01",
+          "title": "Workspace and versioned contracts",
+          "track": "Platform",
+          "requires": [
+            "F00"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F02",
+          "title": "Durable inbox and checkpoint store",
+          "track": "Platform",
+          "requires": [
+            "F01"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F03",
+          "title": "Strict VOLTS writer",
+          "track": "Platform",
+          "requires": [
+            "F01"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F04",
+          "title": "Lossless VOLTS reader and snapshot cuts",
+          "track": "Platform",
+          "requires": [
+            "F01"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F05",
+          "title": "Codec and schema pipeline",
+          "track": "Platform",
+          "requires": [
+            "F01"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F06",
+          "title": "Bounded runtime and ownership",
+          "track": "Platform",
+          "requires": [
+            "F02",
+            "F03",
+            "F04",
+            "F05"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F07",
+          "title": "Operations API, isolation and secure defaults",
+          "track": "Platform",
+          "requires": [
+            "F06"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F08",
+          "title": "Reference bridge and release test harness",
+          "track": "Platform",
+          "requires": [
+            "F07"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F09",
+          "title": "Columnar data and bulk transfer",
+          "track": "Platform",
+          "requires": [
+            "F08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F10",
+          "title": "External worker protocol and JVM kit",
+          "track": "Platform",
+          "requires": [
+            "F08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F11",
+          "title": "Connections console and operator CLI",
+          "track": "Platform",
+          "requires": [
+            "F08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F12",
+          "title": "Reference distribution and operator drill",
+          "track": "Platform",
+          "requires": [
+            "F09",
+            "F10",
+            "F11",
+            "A01D",
+            "A02D",
+            "A11D"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "F13",
+          "title": "Full portfolio qualification and handoff",
+          "track": "Platform",
+          "requires": [
+            "F12",
+            "A03D",
+            "A04D",
+            "A05D",
+            "A06D",
+            "A07D",
+            "A08D",
+            "A09D",
+            "A10D",
+            "A12D",
+            "A13D",
+            "A14D",
+            "A15D",
+            "A16D",
+            "A17D",
+            "A18D",
+            "A19D",
+            "A20D"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a01",
+      "name": "Apache Kafka · both",
+      "gives": "Makes a compacted order topic queryable and exports committed changes to a distinct audit topic.",
+      "track": "VOLTS Connect A01",
+      "direction": "both",
+      "phaseRange": "A01A–A01D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Makes a compacted order topic queryable and exports committed changes to a distinct audit topic.",
+      "how": "A standalone bridge writes and reads Kafka topics, with a Kafka Connect distribution on the same track.",
+      "depends": [
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a01",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A01A",
+          "title": "Apache Kafka · Contract and provider lab",
+          "track": "A01",
+          "requires": [
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A01B",
+          "title": "Apache Kafka · Data path and recovery",
+          "track": "A01",
+          "requires": [
+            "A01A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A01C",
+          "title": "Apache Kafka · Failure and performance qualification",
+          "track": "A01",
+          "requires": [
+            "A01B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A01D",
+          "title": "Apache Kafka · Distribution and rollback",
+          "track": "A01",
+          "requires": [
+            "A01C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a02",
+      "name": "Aeron and SBE · both",
+      "gives": "Consumes a dedicated execution copy and publishes VOLTS-derived state on a separate analytics stream.",
+      "track": "VOLTS Connect A02",
+      "direction": "both",
+      "phaseRange": "A02A–A02D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Consumes a dedicated execution copy and publishes VOLTS-derived state on a separate analytics stream.",
+      "how": "The adapter assembles complete Aeron messages, recovers from Archive, and keeps order entry out of the path.",
+      "depends": [
+        "F10",
+        "S00–S16"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a02",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A02A",
+          "title": "Aeron and SBE · Contract and provider lab",
+          "track": "A02",
+          "requires": [
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A02B",
+          "title": "Aeron and SBE · Data path and recovery",
+          "track": "A02",
+          "requires": [
+            "A02A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A02C",
+          "title": "Aeron and SBE · Failure and performance qualification",
+          "track": "A02",
+          "requires": [
+            "A02B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A02D",
+          "title": "Aeron and SBE · Distribution and rollback",
+          "track": "A02",
+          "requires": [
+            "A02C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a03",
+      "name": "Apache Flink · both",
+      "gives": "Exposes VOLTS to Table/SQL and DataStream jobs.",
+      "track": "VOLTS Connect A03",
+      "direction": "both",
+      "phaseRange": "A03A–A03D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Exposes VOLTS to Table/SQL and DataStream jobs.",
+      "how": "Flink jobs read and write VOLTS through the worker kit, with Upsert Kafka examples after Kafka.",
+      "depends": [
+        "F10",
+        "A01D"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a03",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A03A",
+          "title": "Apache Flink · Contract and provider lab",
+          "track": "A03",
+          "requires": [
+            "F10",
+            "A01D"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A03B",
+          "title": "Apache Flink · Data path and recovery",
+          "track": "A03",
+          "requires": [
+            "A03A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A03C",
+          "title": "Apache Flink · Failure and performance qualification",
+          "track": "A03",
+          "requires": [
+            "A03B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A03D",
+          "title": "Apache Flink · Distribution and rollback",
+          "track": "A03",
+          "requires": [
+            "A03C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a04",
+      "name": "PostgreSQL CDC via Debezium · in",
+      "gives": "Turns relational rows into state with an initial snapshot, streaming changes and reconstruction.",
+      "track": "VOLTS Connect A04",
+      "direction": "in",
+      "phaseRange": "A04A–A04D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Turns relational rows into state with an initial snapshot, streaming changes and reconstruction.",
+      "how": "Debezium on Kafka is the supported initial implementation for PostgreSQL change capture.",
+      "depends": [
+        "A01D"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a04",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A04A",
+          "title": "PostgreSQL CDC via Debezium · Contract and provider lab",
+          "track": "A04",
+          "requires": [
+            "A01D"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A04B",
+          "title": "PostgreSQL CDC via Debezium · Data path and recovery",
+          "track": "A04",
+          "requires": [
+            "A04A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A04C",
+          "title": "PostgreSQL CDC via Debezium · Failure and performance qualification",
+          "track": "A04",
+          "requires": [
+            "A04B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A04D",
+          "title": "PostgreSQL CDC via Debezium · Distribution and rollback",
+          "track": "A04",
+          "requires": [
+            "A04C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a05",
+      "name": "FIX drop copy · in",
+      "gives": "Creates a read-only execution and order history feed.",
+      "track": "VOLTS Connect A05",
+      "direction": "in",
+      "phaseRange": "A05A–A05D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Creates a read-only execution and order history feed.",
+      "how": "The adapter records FIX drop copy. Session administration stays outbound. Order submission is prohibited.",
+      "depends": [
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a05",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A05A",
+          "title": "FIX drop copy · Contract and provider lab",
+          "track": "A05",
+          "requires": [
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A05B",
+          "title": "FIX drop copy · Data path and recovery",
+          "track": "A05",
+          "requires": [
+            "A05A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A05C",
+          "title": "FIX drop copy · Failure and performance qualification",
+          "track": "A05",
+          "requires": [
+            "A05B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A05D",
+          "title": "FIX drop copy · Distribution and rollback",
+          "track": "A05",
+          "requires": [
+            "A05C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a06",
+      "name": "ClickHouse · out",
+      "gives": "Exports append-only VOLTS changes for execution analytics and reconstructs current state.",
+      "track": "VOLTS Connect A06",
+      "direction": "out",
+      "phaseRange": "A06A–A06D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Exports append-only VOLTS changes for execution analytics and reconstructs current state.",
+      "how": "ClickHouse inserts distinguish physical retries from distinct fills.",
+      "depends": [
+        "F09"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a06",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A06A",
+          "title": "ClickHouse · Contract and provider lab",
+          "track": "A06",
+          "requires": [
+            "F09"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A06B",
+          "title": "ClickHouse · Data path and recovery",
+          "track": "A06",
+          "requires": [
+            "A06A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A06C",
+          "title": "ClickHouse · Failure and performance qualification",
+          "track": "A06",
+          "requires": [
+            "A06B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A06D",
+          "title": "ClickHouse · Distribution and rollback",
+          "track": "A06",
+          "requires": [
+            "A06C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a07",
+      "name": "Redis and Redis Streams · both",
+      "gives": "Bridges recoverable Redis streams in both directions and can maintain a hash projection.",
+      "track": "VOLTS Connect A07",
+      "direction": "both",
+      "phaseRange": "A07A–A07D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Bridges recoverable Redis streams in both directions and can maintain a hash projection.",
+      "how": "Ephemeral Pub/Sub is a separate preview profile from recoverable streams.",
+      "depends": [
+        "F08"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a07",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A07A",
+          "title": "Redis and Redis Streams · Contract and provider lab",
+          "track": "A07",
+          "requires": [
+            "F08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A07B",
+          "title": "Redis and Redis Streams · Data path and recovery",
+          "track": "A07",
+          "requires": [
+            "A07A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A07C",
+          "title": "Redis and Redis Streams · Failure and performance qualification",
+          "track": "A07",
+          "requires": [
+            "A07B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A07D",
+          "title": "Redis and Redis Streams · Distribution and rollback",
+          "track": "A07",
+          "requires": [
+            "A07C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a08",
+      "name": "NATS and JetStream · both",
+      "gives": "Bridges durable JetStream routes and optional best-effort Core NATS telemetry.",
+      "track": "VOLTS Connect A08",
+      "direction": "both",
+      "phaseRange": "A08A–A08D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Bridges durable JetStream routes and optional best-effort Core NATS telemetry.",
+      "how": "JetStream routes keep provider delivery rules. Core NATS telemetry is explicitly best-effort.",
+      "depends": [
+        "F08"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a08",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A08A",
+          "title": "NATS and JetStream · Contract and provider lab",
+          "track": "A08",
+          "requires": [
+            "F08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A08B",
+          "title": "NATS and JetStream · Data path and recovery",
+          "track": "A08",
+          "requires": [
+            "A08A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A08C",
+          "title": "NATS and JetStream · Failure and performance qualification",
+          "track": "A08",
+          "requires": [
+            "A08B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A08D",
+          "title": "NATS and JetStream · Distribution and rollback",
+          "track": "A08",
+          "requires": [
+            "A08C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a09",
+      "name": "Apache Arrow Flight · both",
+      "gives": "Exposes authorized bounded snapshots as DoGet and ingests columnar DoPut batches.",
+      "track": "VOLTS Connect A09",
+      "direction": "both",
+      "phaseRange": "A09A–A09D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Exposes authorized bounded snapshots as DoGet and ingests columnar DoPut batches.",
+      "how": "Arrow Flight uses the columnar platform path, with optional resumable segmented reads.",
+      "depends": [
+        "F09"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a09",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A09A",
+          "title": "Apache Arrow Flight · Contract and provider lab",
+          "track": "A09",
+          "requires": [
+            "F09"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A09B",
+          "title": "Apache Arrow Flight · Data path and recovery",
+          "track": "A09",
+          "requires": [
+            "A09A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A09C",
+          "title": "Apache Arrow Flight · Failure and performance qualification",
+          "track": "A09",
+          "requires": [
+            "A09B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A09D",
+          "title": "Apache Arrow Flight · Distribution and rollback",
+          "track": "A09",
+          "requires": [
+            "A09C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a10",
+      "name": "Parquet and Amazon S3 · both",
+      "gives": "Publishes immutable change files and snapshots, then restores or backfills from a committed manifest.",
+      "track": "VOLTS Connect A10",
+      "direction": "both",
+      "phaseRange": "A10A–A10D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Publishes immutable change files and snapshots, then restores or backfills from a committed manifest.",
+      "how": "Parquet files on Amazon S3 use conditional writes and a committed manifest.",
+      "depends": [
+        "F09"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a10",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A10A",
+          "title": "Parquet and Amazon S3 · Contract and provider lab",
+          "track": "A10",
+          "requires": [
+            "F09"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A10B",
+          "title": "Parquet and Amazon S3 · Data path and recovery",
+          "track": "A10",
+          "requires": [
+            "A10A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A10C",
+          "title": "Parquet and Amazon S3 · Failure and performance qualification",
+          "track": "A10",
+          "requires": [
+            "A10B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A10D",
+          "title": "Parquet and Amazon S3 · Distribution and rollback",
+          "track": "A10",
+          "requires": [
+            "A10C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a11",
+      "name": "REST and webhooks · both",
+      "gives": "Receives authenticated webhooks, polls cursor-based APIs and posts outbound notifications.",
+      "track": "VOLTS Connect A11",
+      "direction": "both",
+      "phaseRange": "A11A–A11D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Receives authenticated webhooks, polls cursor-based APIs and posts outbound notifications.",
+      "how": "REST and webhook routes run as a local lab after the reference bridge.",
+      "depends": [
+        "F08"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a11",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A11A",
+          "title": "REST and webhooks · Contract and provider lab",
+          "track": "A11",
+          "requires": [
+            "F08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A11B",
+          "title": "REST and webhooks · Data path and recovery",
+          "track": "A11",
+          "requires": [
+            "A11A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A11C",
+          "title": "REST and webhooks · Failure and performance qualification",
+          "track": "A11",
+          "requires": [
+            "A11B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A11D",
+          "title": "REST and webhooks · Distribution and rollback",
+          "track": "A11",
+          "requires": [
+            "A11C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a12",
+      "name": "MQTT · both",
+      "gives": "Ingests device telemetry and publishes state back to distinct topics.",
+      "track": "VOLTS Connect A12",
+      "direction": "both",
+      "phaseRange": "A12A–A12D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Ingests device telemetry and publishes state back to distinct topics.",
+      "how": "MQTT profiles separate lossy QoS 0 from recoverable QoS 1.",
+      "depends": [
+        "F08"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a12",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A12A",
+          "title": "MQTT · Contract and provider lab",
+          "track": "A12",
+          "requires": [
+            "F08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A12B",
+          "title": "MQTT · Data path and recovery",
+          "track": "A12",
+          "requires": [
+            "A12A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A12C",
+          "title": "MQTT · Failure and performance qualification",
+          "track": "A12",
+          "requires": [
+            "A12B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A12D",
+          "title": "MQTT · Distribution and rollback",
+          "track": "A12",
+          "requires": [
+            "A12C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a13",
+      "name": "RabbitMQ and AMQP · both",
+      "gives": "Consumes durable queues and publishes routed events with confirms.",
+      "track": "VOLTS Connect A13",
+      "direction": "both",
+      "phaseRange": "A13A–A13D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Consumes durable queues and publishes routed events with confirms.",
+      "how": "The initial wire scope is RabbitMQ AMQP 0-9-1.",
+      "depends": [
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a13",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A13A",
+          "title": "RabbitMQ and AMQP · Contract and provider lab",
+          "track": "A13",
+          "requires": [
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A13B",
+          "title": "RabbitMQ and AMQP · Data path and recovery",
+          "track": "A13",
+          "requires": [
+            "A13A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A13C",
+          "title": "RabbitMQ and AMQP · Failure and performance qualification",
+          "track": "A13",
+          "requires": [
+            "A13B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A13D",
+          "title": "RabbitMQ and AMQP · Distribution and rollback",
+          "track": "A13",
+          "requires": [
+            "A13C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a14",
+      "name": "kdb+ and q IPC · both",
+      "gives": "Consumes tickerplant updates and exports typed batches to a restricted q service.",
+      "track": "VOLTS Connect A14",
+      "direction": "both",
+      "phaseRange": "A14A–A14D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Consumes tickerplant updates and exports typed batches to a restricted q service.",
+      "how": "Recoverable use needs a qualified tickerplant log and replay contract.",
+      "depends": [
+        "F09",
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a14",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A14A",
+          "title": "kdb+ and q IPC · Contract and provider lab",
+          "track": "A14",
+          "requires": [
+            "F09",
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A14B",
+          "title": "kdb+ and q IPC · Data path and recovery",
+          "track": "A14",
+          "requires": [
+            "A14A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A14C",
+          "title": "kdb+ and q IPC · Failure and performance qualification",
+          "track": "A14",
+          "requires": [
+            "A14B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A14D",
+          "title": "kdb+ and q IPC · Distribution and rollback",
+          "track": "A14",
+          "requires": [
+            "A14C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a15",
+      "name": "AWS Kinesis Data Streams · both",
+      "gives": "Moves events between Kinesis shards and VOLTS while preserving declared ordering.",
+      "track": "VOLTS Connect A15",
+      "direction": "both",
+      "phaseRange": "A15A–A15D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Moves events between Kinesis shards and VOLTS while preserving declared ordering.",
+      "how": "The adapter handles reshard and partial write failures against the declared order.",
+      "depends": [
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a15",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A15A",
+          "title": "AWS Kinesis Data Streams · Contract and provider lab",
+          "track": "A15",
+          "requires": [
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A15B",
+          "title": "AWS Kinesis Data Streams · Data path and recovery",
+          "track": "A15",
+          "requires": [
+            "A15A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A15C",
+          "title": "AWS Kinesis Data Streams · Failure and performance qualification",
+          "track": "A15",
+          "requires": [
+            "A15B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A15D",
+          "title": "AWS Kinesis Data Streams · Distribution and rollback",
+          "track": "A15",
+          "requires": [
+            "A15C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a16",
+      "name": "Azure Event Hubs · both",
+      "gives": "Offers Event Hubs ingestion and export with managed identity and durable checkpoints.",
+      "track": "VOLTS Connect A16",
+      "direction": "both",
+      "phaseRange": "A16A–A16D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Offers Event Hubs ingestion and export with managed identity and durable checkpoints.",
+      "how": "Partition ownership and checkpoint storage follow the Event Hubs consumer model.",
+      "depends": [
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a16",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A16A",
+          "title": "Azure Event Hubs · Contract and provider lab",
+          "track": "A16",
+          "requires": [
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A16B",
+          "title": "Azure Event Hubs · Data path and recovery",
+          "track": "A16",
+          "requires": [
+            "A16A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A16C",
+          "title": "Azure Event Hubs · Failure and performance qualification",
+          "track": "A16",
+          "requires": [
+            "A16B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A16D",
+          "title": "Azure Event Hubs · Distribution and rollback",
+          "track": "A16",
+          "requires": [
+            "A16C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a17",
+      "name": "Snowflake · out",
+      "gives": "Loads committed Parquet manifests into an analytical event table with replayable backfill.",
+      "track": "VOLTS Connect A17",
+      "direction": "out",
+      "phaseRange": "A17A–A17D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Loads committed Parquet manifests into an analytical event table with replayable backfill.",
+      "how": "Snowflake load depends on Parquet manifest support and independent validation of the visible result.",
+      "depends": [
+        "A10D",
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a17",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A17A",
+          "title": "Snowflake · Contract and provider lab",
+          "track": "A17",
+          "requires": [
+            "A10D",
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A17B",
+          "title": "Snowflake · Data path and recovery",
+          "track": "A17",
+          "requires": [
+            "A17A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A17C",
+          "title": "Snowflake · Failure and performance qualification",
+          "track": "A17",
+          "requires": [
+            "A17B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A17D",
+          "title": "Snowflake · Distribution and rollback",
+          "track": "A17",
+          "requires": [
+            "A17C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a18",
+      "name": "QuestDB · out",
+      "gives": "Exports timestamped quote and execution events with deterministic replay identity.",
+      "track": "VOLTS Connect A18",
+      "direction": "out",
+      "phaseRange": "A18A–A18D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Exports timestamped quote and execution events with deterministic replay identity.",
+      "how": "QuestDB export records measured query visibility after replay.",
+      "depends": [
+        "F08"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a18",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A18A",
+          "title": "QuestDB · Contract and provider lab",
+          "track": "A18",
+          "requires": [
+            "F08"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A18B",
+          "title": "QuestDB · Data path and recovery",
+          "track": "A18",
+          "requires": [
+            "A18A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A18C",
+          "title": "QuestDB · Failure and performance qualification",
+          "track": "A18",
+          "requires": [
+            "A18B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A18D",
+          "title": "QuestDB · Distribution and rollback",
+          "track": "A18",
+          "requires": [
+            "A18C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a19",
+      "name": "Solace PubSub+ · both",
+      "gives": "Bridges guaranteed queues and persistent topic publishers with explicit settlement.",
+      "track": "VOLTS Connect A19",
+      "direction": "both",
+      "phaseRange": "A19A–A19D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Bridges guaranteed queues and persistent topic publishers with explicit settlement.",
+      "how": "Direct messaging is a separate telemetry-only route.",
+      "depends": [
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a19",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A19A",
+          "title": "Solace PubSub+ · Contract and provider lab",
+          "track": "A19",
+          "requires": [
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A19B",
+          "title": "Solace PubSub+ · Data path and recovery",
+          "track": "A19",
+          "requires": [
+            "A19A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A19C",
+          "title": "Solace PubSub+ · Failure and performance qualification",
+          "track": "A19",
+          "requires": [
+            "A19B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A19D",
+          "title": "Solace PubSub+ · Distribution and rollback",
+          "track": "A19",
+          "requires": [
+            "A19C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    },
+    {
+      "id": "a20",
+      "name": "IBM MQ · both",
+      "gives": "Bridges persistent enterprise queue messages using local MQ units of work.",
+      "track": "VOLTS Connect A20",
+      "direction": "both",
+      "phaseRange": "A20A–A20D",
+      "status": "Planned",
+      "prs": [],
+      "goal": "Bridges persistent enterprise queue messages using local MQ units of work.",
+      "how": "IBM MQ settlement reconciles at the VOLTS boundary after the local unit of work.",
+      "depends": [
+        "F10"
+      ],
+      "flag": "TBD in ADR",
+      "gates": {
+        "count": 9,
+        "href": "#roadmap/a20",
+        "label": "9 acceptance cases"
+      },
+      "results": null,
+      "phases": [
+        {
+          "id": "A20A",
+          "title": "IBM MQ · Contract and provider lab",
+          "track": "A20",
+          "requires": [
+            "F10"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A20B",
+          "title": "IBM MQ · Data path and recovery",
+          "track": "A20",
+          "requires": [
+            "A20A"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        },
+        {
+          "id": "A20C",
+          "title": "IBM MQ · Failure and performance qualification",
+          "track": "A20",
+          "requires": [
+            "A20B"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 3
+        },
+        {
+          "id": "A20D",
+          "title": "IBM MQ · Distribution and rollback",
+          "track": "A20",
+          "requires": [
+            "A20C"
+          ],
+          "status": "Planned",
+          "prs": [],
+          "gates": 2
+        }
+      ]
+    }
+  ]
+}
