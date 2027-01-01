@@ -1,0 +1,33 @@
+F00 workspace checks on cursor/connect-f00-baseline-dece at a787056ace52fcea19805c1b659807a992573028
+
+cargo fmt --all -- --check
+exit: 0
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+exit: 0
+
+cargo test --workspace --locked
+passed: 1328
+failed: 0
+ignored: 11
+exit: 0
+
+docker compose config --quiet
+exit: 0
+services: broker, simulator, web
+
+clients/typescript: npm ci && npm run build && npm test
+exit: 0
+
+apps/console: npm ci && npm run typecheck && npm test && npm run build
+first attempt exit: 2
+cause: @volts/client was missing because clients/typescript had not been built
+isolation: build clients/typescript first, then rerun console
+second attempt: typecheck passed, 86 tests passed, build passed
+exit: 0
+
+python3 -B scripts/connect/test_f00_verify.py
+5 tests passed
+
+Paired owner-hardware roadmap_bench.py: BLOCKED
+prerequisite: i9-13900KF host named in the performance guide; this guest has 4 CPUs
