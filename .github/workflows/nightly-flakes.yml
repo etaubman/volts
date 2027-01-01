@@ -1,0 +1,88 @@
+name: Nightly Rust flake detector
+on:
+  pull_request:
+    paths: ['scripts/flake_rates.py', 'scripts/test_flake_rates.py', '.github/workflows/nightly-flakes.yml']
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Number of complete workspace runs
+        default: '5'
+        required: true
+
+concurrency: nightly-rust-flakes-${{ github.ref }}
+permissions:
+  contents: read
+
+jobs:
+  parser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B scripts/test_flake_rates.py
+
+  sample:
+    needs: parser
+    if: github.repository == 'etaubman/volts' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, volts]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - name: Run every workspace test in every round
+        env:
+          ROUNDS: ${{ inputs.rounds || '5' }}
+        run: python3 -B scripts/flake_rates.py "$ROUNDS" flake-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flake-results
+          path: flake-results/
+          if-no-files-found: error
+
+  report:
+    needs: sample
+    if: always() && needs.sample.result == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: flake-results
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const report = JSON.parse(require('fs').readFileSync('rates.json', 'utf8'))
+            const flagged = report.tests.filter(row => row.flag)
+            if (!flagged.length) return
+            const repo = context.repo
+            const title = 'Nightly workspace tests above 1% failures'
+            const url = `${context.serverUrl}/${repo.owner}/${repo.repo}/actions/runs/${context.runId}`
+            const lines = flagged.map(row => {
+              const name = row.test.replace(/[`@<>]/g, '_')
+              return `- \`${name}\` failed ${row.failures.length}/${row.runs} runs (${(100 * row.rate).toFixed(2)}%) in rounds ${row.failures.join(', ')}`
+            })
+            const body = [
+              `[Run and raw logs](${url}) at ${context.sha}, ${report.rounds} rounds.`,
+              'Counts include only observed verdicts. Repeated failures may be regressions.',
+              report.errors.length ? 'Incomplete sample. See rates.json for collection errors.' : '',
+              ...lines
+            ].join('\n').slice(0, 64000)
+            const label = 'flaky'
+            try {
+              await github.rest.issues.createLabel({...repo, name: label, color: 'fbca04'})
+            } catch (err) {
+              if (err.status !== 422) throw err
+            }
+            const issues = await github.paginate(github.rest.issues.listForRepo,
+              {...repo, labels: label, state: 'all', creator: 'github-actions[bot]'})
+            const existing = issues.find(i => !i.pull_request && i.title === title)
+            if (existing) {
+              await github.rest.issues.update({...repo, issue_number: existing.number, body, state: 'open'})
+            } else {
+              await github.rest.issues.create({...repo, title, body, labels: [label]})
+            }
