@@ -76,7 +76,12 @@ async fn mock_protocol(
             let msg = socket.next().await.unwrap().unwrap();
             match msg {
                 Message::Binary(bytes) => {
-                    let p = decode_publish(&bytes, 1048576).unwrap();
+                    let p = if protocol == volts_protocol::sbe_fixed::SUBPROTOCOL {
+                        volts_protocol::sbe_fixed::decode_publish(&bytes, 1048576)
+                    } else {
+                        decode_publish(&bytes, 1048576)
+                    }
+                    .unwrap();
                     assert_eq!(p.topic_handle, 7);
                     assert_eq!(p.floor, Floor::Durable);
                     assert_eq!(p.producer, Some(("p1", 1)));
@@ -244,4 +249,48 @@ async fn ambiguous_receipts_never_release_the_pending_write() {
         drop(publisher);
         peer.await.unwrap();
     }
+}
+
+/// Q02-01. Hold every other capability and limit constant. The peer also
+/// checks that a refusal closes the socket without BIND or a binary write.
+#[tokio::test]
+async fn q02_01_echo_does_not_authorize_a_durable_write() {
+    let mut greeting = welcome();
+    greeting.as_object_mut().unwrap().remove("native");
+    greeting["capabilities"] = json!(["dx_extensions_v1", "sbe_fixed_v1", "strict_receipt"]);
+    greeting["extensions"] = json!({
+        "sbe_fixed_v1":{"version":1,"headerLength":8,"byteOrder":"littleEndian",
+            "operations":["BIND","PUBLISH"],"limits":greeting["limits"]}
+    });
+    let protocol = volts_protocol::sbe_fixed::SUBPROTOCOL;
+    let (client, peer) = mock_protocol(protocol, true, greeting.clone(), Value::Null, vec![]).await;
+    assert!(matches!(
+        client.publisher(Floor::Durable).await,
+        Err(Error::Protocol)
+    ));
+    peer.await.unwrap();
+
+    greeting["extensions"]["strict_receipt"] = json!({"version":1,"floor":"DURABLE"});
+    let binding = json!({"op":"BOUND","rid":"bind","topic":"quotes","generation":1,
+        "topicHandle":7,"journaled":true,"manifestHash":"manifest","layoutHash":"hash",
+        "partition":0,"schemaId":42,"templateId":1,"version":1,"blockLength":41,
+        "limits":greeting["limits"]});
+    let ack = json!({"op":"ACK","rid":"1","level":"APPLIED","achieved":"DURABLE",
+                     "offset":"1","version":"1"});
+    let (client, peer) = mock_protocol(
+        protocol,
+        true,
+        greeting,
+        binding,
+        vec![Message::Text(ack.to_string())],
+    )
+    .await;
+    let mut publisher = client.publisher(Floor::Durable).await.unwrap();
+    let receipt = publisher
+        .publish("ACME", BODY, ("p1", 1), None)
+        .await
+        .unwrap();
+    assert_eq!((receipt.achieved, receipt.offset), (Floor::Durable, 1));
+    drop(publisher);
+    peer.await.unwrap();
 }
