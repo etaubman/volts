@@ -1,7 +1,7 @@
 // Acceptance checks for guide findings V10-V16 and V29. Loopback brokers only.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,18 +26,43 @@ function port() {
   });
 }
 
-async function waitReady(base, child) {
-  for (let i = 0; i < 100; i += 1) {
-    if (child.exitCode !== null) fail("broker exited before ready");
+function dumpBrokerLog(logPath) {
+  try {
+    const text = readFileSync(logPath, "utf8").trim();
+    if (text) console.error(`broker log (${logPath}):\n${text}`);
+  } catch {
+    // The log may already have been removed with the temp directory.
+  }
+}
+
+function wsAccepting(port) {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port }, () => {
+      socket.end();
+      resolve(true);
+    });
+    socket.on("error", () => resolve(false));
+  });
+}
+
+async function waitReady(base, child, ws, logPath) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      dumpBrokerLog(logPath);
+      throw new Error("broker exited before ready");
+    }
     try {
       const response = await fetch(base + "/readyz", { signal: AbortSignal.timeout(1000) });
-      if (response.ok) return;
+      // Admin /readyz can succeed before the WebSocket listener binds.
+      if (response.ok && (await wsAccepting(ws))) return;
     } catch {
       // Broker is still starting.
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  fail("broker did not become ready");
+  dumpBrokerLog(logPath);
+  throw new Error("broker did not become ready");
 }
 
 function cleanEnv() {
@@ -50,15 +75,30 @@ class Broker {
   }
 
   async start() {
-    this.ws = await port();
-    this.admin = await port();
-    this.base = `http://127.0.0.1:${this.admin}`;
-    this.proc = spawn(
-      BROKER,
-      ["--ws-bind", `127.0.0.1:${this.ws}`, "--admin-bind", `127.0.0.1:${this.admin}`],
-      { cwd: this.dir, stdio: "ignore", env: cleanEnv() },
-    );
-    await waitReady(this.base, this.proc);
+    let lastError = "broker did not become ready";
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      this.ws = await port();
+      this.admin = await port();
+      while (this.admin === this.ws) this.admin = await port();
+      this.base = `http://127.0.0.1:${this.admin}`;
+      this.logPath = join(this.dir, "broker.log");
+      const logFd = openSync(this.logPath, "w");
+      this.proc = spawn(
+        BROKER,
+        ["--ws-bind", `127.0.0.1:${this.ws}`, "--admin-bind", `127.0.0.1:${this.admin}`],
+        { cwd: this.dir, stdio: ["ignore", logFd, logFd], env: cleanEnv() },
+      );
+      closeSync(logFd);
+      try {
+        await waitReady(this.base, this.proc, this.ws, this.logPath);
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+        await this.close();
+        this.dir = mkdtempSync(join(tmpdir(), "volts-api-audit-"));
+      }
+    }
+    fail(lastError);
   }
 
   async close() {

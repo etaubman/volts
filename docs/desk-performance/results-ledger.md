@@ -17,6 +17,10 @@ P00 baseline numbers were recorded before this ratification. They remain ground 
 
 2026-12-31: advertise a Desk Performance capability only after that mode is implemented and passing its acceptance tests. This revision does not advertise `dx_multi_topic_publish_v1`, `dx_view_batch_v1`, or any other new Desk Performance capability, even when the matching switch is on. Commit wake is an internal worker path, not a client capability.
 
+## P03
+
+P03 is a behavior-preserving publish refactor. It does not activate independent-topic publish and does not claim the Track A benefit or rate-gate thresholds. Those measurements wait until the mode is implemented. Owner i9-13900KF WSL2 paired runs remain BLOCKED on this guest.
+
 ## Track B · P07–P09
 
 Host: 4-CPU cloud guest. Candidate revision is the P09 branch with `--dx-commit-wake`. Control is the same binary with the switch off. Five interleaved rounds. Latency is client publish-to-CHANGE.

@@ -1,8 +1,9 @@
 //! Opt-in Desk Performance controls. Every switch defaults off.
 //!
-//! P01 freezes negotiation, rejection and diagnostics. It does not emit new
-//! frames or change default JSON sessions. New capabilities stay unadvertised
-//! until the matching mode is implemented and passing its acceptance tests.
+//! P01 freezes negotiation, rejection and diagnostics. P10 freezes the
+//! latest-state contract. Neither revision emits new frames or changes
+//! default JSON sessions. New capabilities stay unadvertised until the
+//! matching mode is implemented and passing its acceptance tests.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -20,7 +21,16 @@ pub struct DeskPerformanceConfig {
     pub dx_view_batches: bool,
     pub dx_share_plans: bool,
     pub dx_plan_shadow: bool,
+    /// Positive list of topics eligible for latest-state delivery. Empty means none.
+    pub replaceable_topics: Vec<String>,
 }
+
+/// Advertised latest-state periods in milliseconds.
+pub const VIEW_BATCH_PERIODS_MS: [u64; 4] = [50, 100, 250, 500];
+pub const VIEW_BATCH_DEFAULT_PERIOD_MS: u64 = 250;
+pub const VIEW_BATCH_MAX_PARTS: u64 = 16;
+pub const VIEW_BATCH_MAX_GROUP_BYTES: u64 = 4 * 1024 * 1024;
+pub const VIEW_BATCH_MAX_CHANGED_KEYS: u64 = 256;
 
 impl DeskPerformanceConfig {
     pub fn validate(&self) -> Result<(), String> {
@@ -59,12 +69,19 @@ impl DeskPerformanceConfig {
                 "dxSharePlans": if self.dx_share_plans { "private-until-later-phase" } else { "private-default" },
             },
             "bounds": {
-                "maxTopicBuckets": 64,
-                "maxDispatchLanes": 8,
-                "maxResultSlots": 256,
+                "maxTopicBuckets": crate::publish_stage::MAX_TOPIC_BUCKETS,
+                "maxDispatchLanes": crate::publish_stage::MAX_DISPATCH_LANES,
+                "maxResultSlots": crate::publish_stage::MAX_RESULT_SLOTS,
                 "maxDxSessionBytes": 4 * 1024 * 1024,
                 "sharedHistoryBytes": 4 * 1024 * 1024,
                 "sharedHistoryRevisions": 256,
+                "viewBatchPeriodsMs": VIEW_BATCH_PERIODS_MS,
+                "viewBatchDefaultPeriodMs": VIEW_BATCH_DEFAULT_PERIOD_MS,
+                "viewBatchMaxParts": VIEW_BATCH_MAX_PARTS,
+                "viewBatchMaxGroupBytes": VIEW_BATCH_MAX_GROUP_BYTES,
+                "viewBatchMaxChangedKeys": VIEW_BATCH_MAX_CHANGED_KEYS,
+                "replaceableTopics": self.replaceable_topics,
+                "viewBatchCapability": VIEW_BATCH,
             },
             "traceEnabled": trace_enabled(),
         })
@@ -94,8 +111,25 @@ impl DeskNegotiation {
     }
 }
 
+fn latest_requested(req: &Value) -> bool {
+    req.get("delivery").and_then(Value::as_str) == Some("latest")
+        || req.get("scope").is_some()
+        || req.get("periodMs").is_some()
+}
+
+fn topic_approved(config: &DeskPerformanceConfig, topic: &str) -> bool {
+    config
+        .replaceable_topics
+        .iter()
+        .any(|allowed| allowed == topic)
+}
+
 /// Reject a new-mode field before the request can change state.
-pub fn reject_new_mode(req: &Value, negotiated: &DeskNegotiation) -> Option<Value> {
+pub fn reject_new_mode(
+    req: &Value,
+    negotiated: &DeskNegotiation,
+    config: &DeskPerformanceConfig,
+) -> Option<Value> {
     let rid = req.get("rid").and_then(Value::as_str).unwrap_or("0");
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     if op == "PUBLISH" && req.get("independentTopics") == Some(&Value::Bool(true)) {
@@ -112,12 +146,57 @@ pub fn reject_new_mode(req: &Value, negotiated: &DeskNegotiation) -> Option<Valu
             "independent-topic publish is negotiated but not active in this revision",
         ));
     }
-    if op == "SUBSCRIBE_QUERY" && req.get("delivery").and_then(Value::as_str) == Some("latest") {
+    if latest_requested(req) {
+        if op != "SUBSCRIBE_QUERY" {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "latest-state delivery is refused on this stream",
+            ));
+        }
+        if req.get("delivery").and_then(Value::as_str) != Some("latest") {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "latest-state fields require delivery=latest",
+            ));
+        }
         if !negotiated.view_batch {
             return Some(error(
                 rid,
                 "UNSUPPORTED_CAPABILITY",
                 "delivery=latest requires dx_view_batch_v1",
+            ));
+        }
+        if req.get("scope").and_then(Value::as_str) != Some("replaceable_state") {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "latest-state delivery requires scope=replaceable_state",
+            ));
+        }
+        if let Some(period) = req.get("periodMs") {
+            let Some(ms) = period.as_u64() else {
+                return Some(error(
+                    rid,
+                    "UNSUPPORTED",
+                    "periodMs must be an advertised integer",
+                ));
+            };
+            if !VIEW_BATCH_PERIODS_MS.contains(&ms) {
+                return Some(error(
+                    rid,
+                    "UNSUPPORTED",
+                    "periodMs is not an advertised period",
+                ));
+            }
+        }
+        let topic = req.get("topic").and_then(Value::as_str).unwrap_or("");
+        if !topic_approved(config, topic) {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "topic is not approved for latest-state delivery",
             ));
         }
         return Some(error(
@@ -288,13 +367,43 @@ mod tests {
     fn unnegotiated_new_mode_is_rejected() {
         let negotiated = DeskNegotiation::default();
         let publish = json!({"op":"PUBLISH","rid":"p","independentTopics":true});
-        let err = reject_new_mode(&publish, &negotiated).unwrap();
+        let config = DeskPerformanceConfig::default();
+        let err = reject_new_mode(&publish, &negotiated, &config).unwrap();
         assert_eq!(err["code"], "UNSUPPORTED_CAPABILITY");
         let query = json!({"op":"SUBSCRIBE_QUERY","rid":"q","delivery":"latest"});
-        let err = reject_new_mode(&query, &negotiated).unwrap();
+        let err = reject_new_mode(&query, &negotiated, &config).unwrap();
         assert_eq!(err["code"], "UNSUPPORTED_CAPABILITY");
         let ordinary = json!({"op":"PUBLISH","rid":"p"});
-        assert!(reject_new_mode(&ordinary, &negotiated).is_none());
+        assert!(reject_new_mode(&ordinary, &negotiated, &config).is_none());
+        let negotiated = DeskNegotiation {
+            view_batch: true,
+            ..DeskNegotiation::default()
+        };
+        let config = DeskPerformanceConfig {
+            replaceable_topics: vec!["book0".into()],
+            ..DeskPerformanceConfig::default()
+        };
+        let feed = json!({"op":"SUBSCRIBE_CHANGES","rid":"c","delivery":"latest"});
+        assert_eq!(
+            reject_new_mode(&feed, &negotiated, &config).unwrap()["code"],
+            "UNSUPPORTED"
+        );
+        let unapproved = json!({
+            "op":"SUBSCRIBE_QUERY","rid":"q","topic":"events",
+            "delivery":"latest","scope":"replaceable_state","periodMs":250
+        });
+        assert_eq!(
+            reject_new_mode(&unapproved, &negotiated, &config).unwrap()["message"],
+            "topic is not approved for latest-state delivery"
+        );
+        let approved = json!({
+            "op":"SUBSCRIBE_QUERY","rid":"q","topic":"book0",
+            "delivery":"latest","scope":"replaceable_state","periodMs":250
+        });
+        assert_eq!(
+            reject_new_mode(&approved, &negotiated, &config).unwrap()["code"],
+            "UNSUPPORTED"
+        );
     }
 
     #[test]
@@ -307,6 +416,7 @@ mod tests {
             dx_view_batches: true,
             dx_share_plans: true,
             dx_plan_shadow: true,
+            ..DeskPerformanceConfig::default()
         };
         negotiated.offer(
             &[

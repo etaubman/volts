@@ -1,6 +1,6 @@
 # P01 opt-in behavior and observability
 
-Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision does not advertise a new Desk Performance capability, even when its switch is on. A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames.
+Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision does not advertise a new Desk Performance capability, even when its switch is on. A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames. P10 withholds `dx_view_batch_v1` until the batch sender and a real client agree.
 
 ## Flag validation
 

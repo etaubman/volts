@@ -107,6 +107,7 @@ async fn default_and_enabled_idle_sessions_keep_legacy_publish() {
             dx_view_batches: true,
             dx_share_plans: true,
             dx_plan_shadow: true,
+            ..DeskPerformanceConfig::default()
         },
         ..BrokerConfig::default()
     };
@@ -181,6 +182,7 @@ async fn enabled_switches_advertise_no_new_desk_capability() {
             dx_view_batches: true,
             dx_share_plans: true,
             dx_plan_shadow: true,
+            ..DeskPerformanceConfig::default()
         },
         ..BrokerConfig::default()
     };
