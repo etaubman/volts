@@ -104,7 +104,13 @@ dependencies = [
 name = "connect-runtime"
 version = "0.0.0-f1"
 dependencies = [
+ "connect-codecs",
  "connect-contract",
+ "connect-store",
+ "connect-volts-io",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.29",
 ]
 
 [[package]]

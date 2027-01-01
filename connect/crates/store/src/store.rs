@@ -320,6 +320,50 @@ impl Store {
         Ok(seq)
     }
 
+    pub fn owner_epoch(&self, route_id: &str) -> Result<i64, StoreError> {
+        let epoch = self.conn.query_row(
+            "SELECT owner_epoch FROM route WHERE route_id = ?1",
+            params![route_id],
+            |row| row.get(0),
+        )?;
+        Ok(epoch)
+    }
+
+    pub fn event_state(
+        &self,
+        route_id: &str,
+        generation: &str,
+        lane_id: &str,
+        ordinal: i64,
+    ) -> Result<Option<String>, StoreError> {
+        let state = self
+            .conn
+            .query_row(
+                "SELECT state FROM event WHERE route_id = ?1 AND source_generation = ?2 AND lane_id = ?3 AND ordinal = ?4",
+                params![route_id, generation, lane_id, ordinal],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(state)
+    }
+
+    pub fn unresolved(
+        &self,
+        route_id: &str,
+        generation: &str,
+        lane_id: &str,
+    ) -> Result<Vec<i64>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ordinal FROM event WHERE route_id = ?1 AND source_generation = ?2 AND lane_id = ?3 AND state != 'settled' ORDER BY ordinal",
+        )?;
+        let rows = stmt.query_map(params![route_id, generation, lane_id], |row| row.get(0))?;
+        let mut ordinals = Vec::new();
+        for row in rows {
+            ordinals.push(row?);
+        }
+        Ok(ordinals)
+    }
+
     pub fn lane_progress(
         &self,
         route_id: &str,
