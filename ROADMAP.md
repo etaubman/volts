@@ -10,7 +10,7 @@ Browse the same roadmap on the [user guide](https://volts.ethantaubman.com/#road
 | --- | --- | --- | --- | --- | --- |
 | Multi-topic publish batching | Lets a publisher that declares independent topics stage work by topic while keeping same-topic order. | Desk Performance A | P03–P06 | Planned | — |
 | Event-driven live subscriptions | Wakes exact live queries and changefeeds from a complete commit signal instead of a periodic poll. | Desk Performance B | P07–P09 | Planned | — |
-| Pre-serialization conflation with viewport batches | Sends opted-in replaceable state as timed viewport batches after conflating typed quote changes. | Desk Performance C | P10–P13 | Planned | — |
+| Pre-serialization conflation with viewport batches | Sends opted-in replaceable state as timed viewport batches after conflating typed quote changes. | Desk Performance C | P10–P13 | In progress | [#285](https://github.com/etaubman/volts/pull/285) |
 | Shared live queries | Shares one authorized evaluation and rank plan across matching live queries, with private delivery per subscriber. | Desk Performance D | P14–P16 | Planned | — |
 | SBE and pluggable codecs | Adds an opt-in native SBE codec and a codec registry. Protobuf is a later adapter under the same registry. | Enhancements 05–15 · E05 | P21–P23, S00–S16 | Planned | — |
 | Partitioning and core affinity | Runs bounded owner pools on assigned cores with explicit key partitions. | Enhancements 05–15 · E06 | P24–P26 | Planned | — |
