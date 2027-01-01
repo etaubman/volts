@@ -1676,6 +1676,23 @@ struct PublishJob {
 /// A write's request id and outcome.
 pub(crate) type WriteResult = (String, Result<Ack, VoltsError>);
 
+/// Prepare a queued write without taking an owner route or engine lock.
+fn prepare_publish_job(job: PublishJob) -> QueuedWrite {
+    let write = PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
+    let write = write.map(|mut write| {
+        write.if_absent = job.if_absent;
+        write
+    });
+    QueuedWrite {
+        rid: job.rid,
+        write,
+        receipt_floor: job.receipt_floor,
+        producer: job.producer,
+        bytes: job.bytes,
+        trace_token: job.trace_token,
+    }
+}
+
 /// An admitted write waiting for its run to be committed.
 pub(crate) struct QueuedWrite {
     pub(crate) rid: String,
@@ -2081,6 +2098,9 @@ struct Session {
     /// Negotiated application APIs. Boxed so a default `flux.json.v1` session
     /// does not carry the extension tables inline.
     dx: Box<dx::Extensions>,
+    /// Ordinal overlay for the current serial publish run. Boxed so a default
+    /// session does not carry the ring inline.
+    publish_stage: Box<crate::publish_stage::SessionPublishStage>,
 }
 
 /// Batched delivery on the session's normal lane while exactly one eligible subscription is active.
@@ -2235,6 +2255,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         heartbeat_frame: None,
         batch_handoff: None,
         dx: Box::new(dx::Extensions::default()),
+        publish_stage: Box::new(crate::publish_stage::SessionPublishStage::default()),
     };
     let slow_kick = s.slow_kick.clone();
 
@@ -3466,28 +3487,27 @@ impl Session {
             if self.publish_hot.as_ref().is_none_or(|c| c.topic != topic) {
                 self.run_budget = PublishRunBudget::default();
             }
-            self.run_topic = Some(topic);
+            self.run_topic = Some(topic.clone());
         } else if self.run.len() >= self.run_budget.limit {
             self.flush_publishes().await;
             self.flush_ready_replies().await;
             // A normal flush takes the previous run's topic. This job starts a
             // new run even if it is the last publish before the next barrier.
-            self.run_topic = Some(topic);
+            self.run_topic = Some(topic.clone());
         }
-        let write =
-            PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
-        let write = write.map(|mut write| {
-            write.if_absent = job.if_absent;
-            write
-        });
-        self.run.push(Some(QueuedWrite {
-            rid: job.rid,
-            write,
-            receipt_floor: job.receipt_floor,
-            producer: job.producer,
-            bytes: job.bytes,
-            trace_token: job.trace_token,
-        }));
+        let expected = job.expected;
+        let queued = prepare_publish_job(job);
+        self.publish_stage
+            .record_prepared(crate::publish_stage::PrepareSpec {
+                rid: queued.rid.clone(),
+                topic: topic.clone(),
+                bytes: queued.bytes,
+                receipt_floor: queued.receipt_floor,
+                producer: queued.producer.clone(),
+                expected,
+                trace_ord: self.trace_publish_ord.wrapping_sub(1),
+            });
+        self.run.push(Some(queued));
     }
 
     async fn flush_publish_barrier(&mut self) {
@@ -3713,6 +3733,7 @@ impl Session {
         };
         self.pipeline.mark(PublishPipelineStage::OwnerEnqueue);
         let mut jobs = std::mem::take(&mut self.run);
+        self.publish_stage.hand_off_run();
         if self.state.stage_trace.enabled() {
             for j in jobs.iter().flatten() {
                 if let Some(token) = j.trace_token {
@@ -3724,10 +3745,18 @@ impl Session {
             Ok(route) => route,
             Err(e) => {
                 self.drain_all_strict_pending().await;
+                let mut failed = Vec::new();
                 for j in jobs.drain(..).flatten() {
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                    failed.push((j.rid.clone(), Err(e.clone())));
                     self.feed_value(&volts_error_frame(&j.rid, &e)).await;
                 }
+                if !self.publish_stage.complete_run(&failed) {
+                    self.publish_stage.mark_unknown();
+                    self.broken = true;
+                    return;
+                }
+                let _ = self.publish_stage.take_ready_prefix();
                 self.run = cap_run_writes_buffer(jobs);
                 return;
             }
@@ -3746,6 +3775,7 @@ impl Session {
             } else {
                 Vec::new()
             };
+        let job_rids: Vec<String> = jobs.iter().flatten().map(|j| j.rid.clone()).collect();
         let outcome_bytes_estimate: usize = jobs.iter().flatten().map(|j| j.bytes).sum();
         let spare = if results_base == 0 {
             std::mem::take(&mut results)
@@ -3757,17 +3787,37 @@ impl Session {
             Err(OutcomeUnknown) => {
                 // Closing without replies is how a client learns that a write may or may not
                 // have been applied.
+                self.publish_stage.mark_unknown();
                 self.run = Vec::new();
                 self.run_results = results;
                 self.broken = true;
                 return;
             }
         };
+        if !crate::publish_stage::results_match_rids(
+            job_rids.iter().map(String::as_str),
+            &committed.results,
+        ) || !self.publish_stage.complete_run(&committed.results)
+        {
+            self.publish_stage.mark_unknown();
+            self.run = Vec::new();
+            self.run_results = results;
+            self.broken = true;
+            return;
+        }
+        let ready = self.publish_stage.take_ready_prefix();
+        if ready.len() != committed.results.len() {
+            self.publish_stage.mark_unknown();
+            self.run = Vec::new();
+            self.run_results = results;
+            self.broken = true;
+            return;
+        }
         self.run = cap_run_writes_buffer(committed.writes);
         if results_base == 0 {
-            results = committed.results;
+            results = ready;
         } else {
-            results.extend(committed.results);
+            results.extend(ready);
         }
         let durable = committed.journaled;
         self.run_budget
@@ -6626,6 +6676,56 @@ mod tests {
         assert_eq!(results[3].0, "ok-3");
         assert!(results[3].1.is_ok());
         assert!(run.is_empty());
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
+    async fn split_hold_keeps_prepared_errors_at_positions_two_and_five() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "2");
+        let state = state(BrokerConfig::default());
+        let engine = state.engine.clone();
+        let bad = VoltsError::coded(ErrorCode::BadSchema, "missing data", false);
+        let mut run = vec![
+            queued("r0".into(), 64),
+            Some(QueuedWrite {
+                rid: "r1".into(),
+                write: Err(bad.clone()),
+                receipt_floor: None,
+                producer: None,
+                bytes: 64,
+                trace_token: None,
+            }),
+            queued("r2".into(), 64),
+            queued("r3".into(), 64),
+            Some(QueuedWrite {
+                rid: "r4".into(),
+                write: Err(bad),
+                receipt_floor: None,
+                producer: None,
+                bytes: 64,
+                trace_token: None,
+            }),
+            queued("r5".into(), 64),
+        ];
+        let mut results = Vec::new();
+        commit_run(&engine, &mut run, &mut results).await;
+        assert_eq!(results.len(), 6);
+        assert_eq!(results[0].0, "r0");
+        assert_eq!(results[0].1.as_ref().unwrap().offset, 1);
+        assert_eq!(results[1].0, "r1");
+        assert!(results[1].1.is_err());
+        assert_eq!(results[2].0, "r2");
+        assert_eq!(results[2].1.as_ref().unwrap().offset, 2);
+        assert_eq!(results[3].0, "r3");
+        assert_eq!(results[3].1.as_ref().unwrap().offset, 3);
+        assert_eq!(results[4].0, "r4");
+        assert!(results[4].1.is_err());
+        assert_eq!(results[5].0, "r5");
+        assert_eq!(results[5].1.as_ref().unwrap().offset, 4);
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
     }

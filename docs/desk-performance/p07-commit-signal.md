@@ -2,7 +2,7 @@
 
 P07 adds a lazy, generation- and incarnation-aware complete-cut signal to each topic engine. DX streams still wait on the 20 ms poll. P08 switches eligible query and changefeed workers onto this signal.
 
-`--dx-commit-wake` stays off by default. Default JSON sessions do not register receivers. Enabling the switch without a later-phase worker still leaves stream polling in place. Diagnostics report `signal-ready-20ms-poll` when the switch is on.
+`--dx-commit-wake` stays off by default. Default JSON sessions do not register receivers. P08 attaches eligible workers to this signal.
 
 ## Signaling rules
 

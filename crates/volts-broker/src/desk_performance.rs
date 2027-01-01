@@ -64,14 +64,14 @@ impl DeskPerformanceConfig {
             },
             "fallback": {
                 "multiTopicPublish": if self.multi_topic_publish { "idle-until-negotiated-request" } else { "serial-default" },
-                "dxCommitWake": if self.dx_commit_wake { "signal-ready-20ms-poll" } else { "20ms-poll" },
+                "dxCommitWake": if self.dx_commit_wake { "event-driven" } else { "20ms-poll" },
                 "dxViewBatches": if self.dx_view_batches { "exact-until-later-phase" } else { "exact-default" },
                 "dxSharePlans": if self.dx_share_plans { "private-until-later-phase" } else { "private-default" },
             },
             "bounds": {
-                "maxTopicBuckets": 64,
-                "maxDispatchLanes": 8,
-                "maxResultSlots": 256,
+                "maxTopicBuckets": crate::publish_stage::MAX_TOPIC_BUCKETS,
+                "maxDispatchLanes": crate::publish_stage::MAX_DISPATCH_LANES,
+                "maxResultSlots": crate::publish_stage::MAX_RESULT_SLOTS,
                 "maxDxSessionBytes": 4 * 1024 * 1024,
                 "sharedHistoryBytes": 4 * 1024 * 1024,
                 "sharedHistoryRevisions": 256,
