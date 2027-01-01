@@ -405,8 +405,15 @@
       "track": "Desk Performance C",
       "direction": null,
       "phaseRange": "P10–P13",
-      "status": "Planned",
-      "prs": [],
+      "status": "In progress",
+      "prs": [
+        {
+          "number": 285,
+          "url": "https://github.com/etaubman/volts/pull/285",
+          "merged": false,
+          "note": "P10 latest-state protocol"
+        }
+      ],
       "goal": "Reduce serialization of intermediate replaceable quotes for opted-in viewport subscribers.",
       "how": "A latest-state protocol is ratified first. Eligible quote changes conflate at a complete cut, then encode as atomic viewport batches. Exact subscriptions stay unchanged.",
       "depends": [
@@ -430,8 +437,15 @@
             "P01",
             "P02"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 285,
+              "url": "https://github.com/etaubman/volts/pull/285",
+              "merged": false,
+              "note": "P10 latest-state protocol"
+            }
+          ],
           "gates": 3
         },
         {
