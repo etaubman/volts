@@ -1,8 +1,15 @@
-//! Dedicated VOLTS session code lands in F03 and F04.
-//! F01 only proves the Connect workspace can reuse public protocol constants.
+//! Dedicated VOLTS session code for Connect. Legacy SDK defaults stay unchanged.
+
+mod session;
+mod writer;
 
 pub use connect_contract::Receipt;
+pub use session::StrictSession;
 pub use volts_protocol::{Limits, DEFAULT_LIMITS, SUBPROTOCOL, WS_PATH};
+pub use writer::{
+    classify_write, durable_success, handshake_strict, retry_frame, WriteClass, WriteIdentity,
+    WriterError,
+};
 
 pub fn protocol_identity() -> (&'static str, &'static str, Limits) {
     (SUBPROTOCOL, WS_PATH, DEFAULT_LIMITS)

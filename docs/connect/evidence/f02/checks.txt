@@ -1,0 +1,2 @@
+cargo test --manifest-path connect/Cargo.toml -p connect-store --locked
+7 recovery tests passed, including 1000 seeded crash schedules and a corrupt backup

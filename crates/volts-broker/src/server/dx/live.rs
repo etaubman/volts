@@ -304,6 +304,9 @@ impl Session {
             source: req.clone(),
             policy,
             shadow,
+            commit_wake: self.state.desk_performance.dx_commit_wake,
+            wake: None,
+            wake_mode: false,
         };
         let task = tokio::spawn(async move {
             if let Err(reason) = stream.run(req.clone(), commands).await {
@@ -357,6 +360,9 @@ struct Stream {
     source: Value,
     policy: u64,
     shadow: Option<ShadowAttach>,
+    commit_wake: bool,
+    wake: Option<crate::commit_signal::CommitWakeReceiver>,
+    wake_mode: bool,
 }
 
 struct ShadowAttach {
@@ -782,6 +788,23 @@ impl Stream {
             ensure(req.get("start").is_none() || req["start"] == "snapshot")?;
         }
         let deadline = integer(&req, "deadlineMs", 2000, 10000)?;
+        self.wake_mode = self.commit_wake
+            && matches!(
+                req["op"].as_str(),
+                Some("SUBSCRIBE_QUERY" | "SUBSCRIBE_CHANGES")
+            )
+            && self.join.is_none()
+            && self.buckets.is_none()
+            && self.groups.is_none();
+        crate::desk_performance::sample_live(
+            &self.generation,
+            self.offset,
+            if self.wake_mode { "wake" } else { "poll" },
+            true,
+        );
+        if self.wake_mode {
+            self.register_wake().await?;
+        }
         timeout_at(
             Instant::now() + Duration::from_millis(deadline),
             self.snapshot(),
@@ -855,22 +878,145 @@ impl Stream {
             self.append_snapshot(&mut frames);
         }
         self.send(frames, false).await?;
+        if self.wake_mode {
+            self.run_wake(&mut plan, is_feed, aggregate, &mut edits)
+                .await
+        } else {
+            self.run_poll(&mut plan, is_feed, aggregate, &mut edits)
+                .await
+        }
+    }
+
+    async fn register_wake(&mut self) -> Result<(), Fault> {
+        let mut owner = self.engine.write().await;
+        let (rx, head) = owner.register_commit_wake();
+        if head.invalidated {
+            return Err(GAP);
+        }
+        self.wake = Some(rx);
+        Ok(())
+    }
+
+    async fn run_poll(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
         let mut clock = tokio::time::interval(Duration::from_millis(20));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _=clock.tick()=>self.advance(&plan,is_feed).await?,
+                _=clock.tick()=>self.advance(plan,is_feed).await?,
                 command=edits.recv()=>{
-                    let Some(command)=command else{return Ok(())};
-                    if is_feed||aggregate||self.join.is_some()||self.buckets.is_some(){self.send(vec![error(command["rid"].as_str().ok_or(BAD)?,BAD)],false).await?;continue}
-                    let rid=command["rid"].as_str().ok_or(BAD)?;
-                    if let Err(code)=self.modify(&command,&mut plan).await{
-                        self.send(vec![error(rid,code)],false).await?;
-                        if !matches!(code,BAD|CONFLICT|"NOT_ENTITLED") {return Err(code)}
+                    if command.is_none() {
+                        return Ok(());
                     }
+                    self.handle_edit(command, plan, is_feed, aggregate).await?;
                 }
             }
         }
+    }
+
+    async fn run_wake(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
+        loop {
+            self.drain_behind(plan, is_feed, aggregate, edits).await?;
+            let observed = {
+                let rx = self.wake.as_mut().ok_or(GAP)?;
+                rx.mark_seen()
+            };
+            if observed.invalidated || observed.generation != self.generation {
+                return Err(GAP);
+            }
+            if self.behind().await? {
+                continue;
+            }
+            enum WakeEvent {
+                Head(Result<crate::commit_signal::CommitHead, crate::commit_signal::CommitHead>),
+                Edit(Option<Value>),
+            }
+            let event = {
+                let rx = self.wake.as_mut().ok_or(GAP)?;
+                tokio::select! {
+                    changed = rx.changed() => WakeEvent::Head(changed),
+                    command = edits.recv() => WakeEvent::Edit(command),
+                }
+            };
+            match event {
+                WakeEvent::Head(changed) => {
+                    let head = changed.map_err(|_| GAP)?;
+                    if head.invalidated || head.generation != self.generation {
+                        return Err(GAP);
+                    }
+                }
+                WakeEvent::Edit(command) => {
+                    if command.is_none() {
+                        return Ok(());
+                    }
+                    self.handle_edit(command, plan, is_feed, aggregate).await?;
+                }
+            }
+        }
+    }
+
+    async fn drain_behind(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
+        loop {
+            if let Ok(command) = edits.try_recv() {
+                self.handle_edit(Some(command), plan, is_feed, aggregate)
+                    .await?;
+            }
+            if !self.behind().await? {
+                return Ok(());
+            }
+            self.advance(plan, is_feed).await?;
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn behind(&self) -> Result<bool, Fault> {
+        let owner = self.engine.read().await;
+        if owner.generation != self.generation || owner.committed_offset() < self.offset {
+            return Err(GAP);
+        }
+        Ok(owner.committed_offset() > self.offset)
+    }
+
+    async fn handle_edit(
+        &mut self,
+        command: Option<Value>,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+    ) -> Result<(), Fault> {
+        let Some(command) = command else {
+            return Ok(());
+        };
+        if is_feed || aggregate || self.join.is_some() || self.buckets.is_some() {
+            self.send(vec![error(command["rid"].as_str().ok_or(BAD)?, BAD)], false)
+                .await?;
+            return Ok(());
+        }
+        let rid = command["rid"].as_str().ok_or(BAD)?;
+        if let Err(code) = self.modify(&command, plan).await {
+            self.send(vec![error(rid, code)], false).await?;
+            if !matches!(code, BAD | CONFLICT | "NOT_ENTITLED") {
+                return Err(code);
+            }
+        }
+        Ok(())
     }
 
     fn append_snapshot(&mut self, frames: &mut Vec<Value>) {

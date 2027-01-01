@@ -25,9 +25,9 @@
   "counts": {
     "cli-flag": 31,
     "error-code": 24,
-    "sdk-method": 193,
-    "sdk-type": 38,
-    "sdk-export": 79,
+    "sdk-method": 197,
+    "sdk-type": 39,
+    "sdk-export": 86,
     "binary-codec": 5,
     "wire-op": 89,
     "capability": 18,
@@ -2298,6 +2298,114 @@
       "language": "typescript",
       "file": "dx.ts",
       "signature": "type RequestHandler"
+    },
+    {
+      "id": "typescript.ViewBatchCut",
+      "kind": "sdk-export",
+      "name": "ViewBatchCut",
+      "owner": null,
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "interface ViewBatchCut"
+    },
+    {
+      "id": "typescript.ViewBatchRow",
+      "kind": "sdk-export",
+      "name": "ViewBatchRow",
+      "owner": null,
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "interface ViewBatchRow"
+    },
+    {
+      "id": "typescript.ViewBatchBase",
+      "kind": "sdk-export",
+      "name": "ViewBatchBase",
+      "owner": null,
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "interface ViewBatchBase"
+    },
+    {
+      "id": "typescript.ViewBatchWelcome",
+      "kind": "sdk-export",
+      "name": "ViewBatchWelcome",
+      "owner": null,
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "interface ViewBatchWelcome"
+    },
+    {
+      "id": "typescript.ViewBatchOutcome",
+      "kind": "sdk-export",
+      "name": "ViewBatchOutcome",
+      "owner": null,
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "type ViewBatchOutcome"
+    },
+    {
+      "id": "typescript.fn.viewBatchNegotiated",
+      "kind": "sdk-export",
+      "name": "viewBatchNegotiated",
+      "owner": null,
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "viewBatchNegotiated(welcome: ViewBatchWelcome): boolean"
+    },
+    {
+      "id": "typescript.ViewBatchReducer",
+      "kind": "sdk-type",
+      "name": "ViewBatchReducer",
+      "owner": "ViewBatchReducer",
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "class ViewBatchReducer"
+    },
+    {
+      "id": "typescript.ViewBatchReducer.visibleKeys",
+      "kind": "sdk-method",
+      "name": "visibleKeys",
+      "owner": "ViewBatchReducer",
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "ViewBatchReducer.visibleKeys(): string[]"
+    },
+    {
+      "id": "typescript.ViewBatchReducer.apply",
+      "kind": "sdk-method",
+      "name": "apply",
+      "owner": "ViewBatchReducer",
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "ViewBatchReducer.apply(frame: Record<string, unknown>): ViewBatchOutcome"
+    },
+    {
+      "id": "typescript.ViewBatchReducer.timeout",
+      "kind": "sdk-method",
+      "name": "timeout",
+      "owner": "ViewBatchReducer",
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "ViewBatchReducer.timeout(): ViewBatchOutcome"
+    },
+    {
+      "id": "typescript.ViewBatchReducer.disconnect",
+      "kind": "sdk-method",
+      "name": "disconnect",
+      "owner": "ViewBatchReducer",
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "ViewBatchReducer.disconnect(): void"
+    },
+    {
+      "id": "typescript.fn.replayViewBatchCase",
+      "kind": "sdk-export",
+      "name": "replayViewBatchCase",
+      "owner": null,
+      "language": "typescript",
+      "file": "view_batch.ts",
+      "signature": "replayViewBatchCase( base: ViewBatchBase, frames: Array<Record<string, unknown>>, negotiated: boolean, timeout = false, ):"
     },
     {
       "id": "typescript.VisibleRange",
