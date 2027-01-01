@@ -101,6 +101,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "connect-control"
+version = "0.0.0-f1"
+dependencies = [
+ "connect-contract",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.29",
+ "tokio",
+]
+
+[[package]]
 name = "connect-runtime"
 version = "0.0.0-f1"
 dependencies = [

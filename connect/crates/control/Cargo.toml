@@ -1,0 +1,23 @@
+[package]
+name = "connect-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VOLTS Connect local operations API"
+publish = false
+
+[dependencies]
+connect-contract = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+
+[[bin]]
+name = "connect-admin"
+path = "src/bin/connect-admin.rs"

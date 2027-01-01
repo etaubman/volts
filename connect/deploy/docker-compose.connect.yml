@@ -1,0 +1,18 @@
+# Optional Connect operations profile. Not part of the default Compose stack.
+services:
+  connect-admin:
+    profiles: ["connect"]
+    build:
+      context: ../..
+      dockerfile: connect/deploy/Dockerfile
+    image: volts-connect-admin:local
+    user: "65532:65532"
+    read_only: true
+    restart: "no"
+    ports:
+      - "127.0.0.1:9070:9070"
+    mem_limit: 256m
+    cpus: 1.0
+    tmpfs:
+      - /tmp:size=16m
+    command: ["status"]

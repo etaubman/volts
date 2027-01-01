@@ -1,0 +1,17 @@
+cargo test --manifest-path connect/Cargo.toml -p connect-control --locked
+cargo clippy --manifest-path connect/Cargo.toml --workspace --all-targets --locked -- -D warnings
+cargo test --manifest-path connect/Cargo.toml --workspace --locked
+docker compose -f connect/deploy/docker-compose.connect.yml --profile connect config --quiet
+docker compose config --quiet
+
+F07-C01 mutations off by default; unauthorized and stale commands write no audit record
+accepted pause writes one audit record and moves readiness to paused
+replay of the same command ID returns the original result
+readiness reports recovering, blocked and paused as distinct states
+loopback POST /connect/v1/routes/orders/commands accepts an operator pause and a replay
+
+F07-C02 secret rotation keeps event identity origin-1
+CANARY-SECRET-VALUE and CANARY-SECRET-ROTATED are absent from metrics, diagnostics, logs, audit and bundles
+inline secret values are rejected
+loopback livez returns 200; a closed port fails to connect
+non-loopback bind 0.0.0.0:9070 is rejected
