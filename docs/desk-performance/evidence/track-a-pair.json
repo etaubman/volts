@@ -1,0 +1,96 @@
+{
+  "rounds": 5,
+  "seconds": 30.0,
+  "controlMedianAcksPerS": 35338.666666666664,
+  "candidateMedianAcksPerS": 37896.53333333333,
+  "rateLift": 0.0723815273166315,
+  "controlMedianP99Ms": 4.9303270002383215,
+  "candidateMedianP99Ms": 4.007654999895749,
+  "p99Ratio": 0.8128578489219939,
+  "benefitRateTarget": 0.15,
+  "guardrailP99": 1.05,
+  "pairs": [
+    {
+      "control": {
+        "enabled": false,
+        "acks": 1046912,
+        "acks_per_s": 34897.066666666666,
+        "p99_ms": 4.9303270002383215,
+        "elapsed_s": 30.26635143500016
+      },
+      "candidate": {
+        "enabled": true,
+        "acks": 1085568,
+        "acks_per_s": 36185.6,
+        "p99_ms": 4.204793000099016,
+        "elapsed_s": 30.278478149999955
+      }
+    },
+    {
+      "candidate": {
+        "enabled": true,
+        "acks": 1136896,
+        "acks_per_s": 37896.53333333333,
+        "p99_ms": 3.9737689999128634,
+        "elapsed_s": 30.298898204000125
+      },
+      "control": {
+        "enabled": false,
+        "acks": 1133088,
+        "acks_per_s": 37769.6,
+        "p99_ms": 4.7641729997849325,
+        "elapsed_s": 30.312071401999674
+      }
+    },
+    {
+      "control": {
+        "enabled": false,
+        "acks": 1132736,
+        "acks_per_s": 37757.86666666667,
+        "p99_ms": 4.788958000062848,
+        "elapsed_s": 30.25673076599969
+      },
+      "candidate": {
+        "enabled": true,
+        "acks": 1151232,
+        "acks_per_s": 38374.4,
+        "p99_ms": 3.4313449996261625,
+        "elapsed_s": 30.249482411999907
+      }
+    },
+    {
+      "candidate": {
+        "enabled": true,
+        "acks": 1067744,
+        "acks_per_s": 35591.46666666667,
+        "p99_ms": 4.271947999768599,
+        "elapsed_s": 30.270477670999753
+      },
+      "control": {
+        "enabled": false,
+        "acks": 1060160,
+        "acks_per_s": 35338.666666666664,
+        "p99_ms": 5.444162999992841,
+        "elapsed_s": 30.318293041000288
+      }
+    },
+    {
+      "control": {
+        "enabled": false,
+        "acks": 1016352,
+        "acks_per_s": 33878.4,
+        "p99_ms": 5.592295000042213,
+        "elapsed_s": 30.360210411000025
+      },
+      "candidate": {
+        "enabled": true,
+        "acks": 1147968,
+        "acks_per_s": 38265.6,
+        "p99_ms": 4.007654999895749,
+        "elapsed_s": 30.299556201000087
+      }
+    }
+  ],
+  "benefitPass": false,
+  "guardrailPass": true
+}

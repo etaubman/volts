@@ -830,6 +830,13 @@ impl ReplicationState {
         self.primary_ws.lock().clone()
     }
 
+    /// Advisory concurrent publishing is limited to standalone brokers.
+    pub(crate) fn standalone(&self) -> bool {
+        self.config.is_none()
+            && self.sync_timeout.is_none()
+            && self.replicas_connected.load(Ordering::SeqCst) == 0
+    }
+
     pub fn sync_ack(&self) -> Option<Duration> {
         self.sync_timeout
     }

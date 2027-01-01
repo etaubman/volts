@@ -1,0 +1,68 @@
+{
+  "utc": "2027-01-01T00:34:51.603383+00:00",
+  "os": "Linux-6.12.120+-x86_64-with-glibc2.39",
+  "brokerSha256": "e07b5521f5b34376fe765538977c3c2fa04fe9ab3391546b3b3f55ff59cb6d66",
+  "universe": {
+    "symbols": 5000,
+    "books": 40,
+    "visible": 80,
+    "overscanPerSide": 20
+  },
+  "configuration": {
+    "users": 50,
+    "seconds": 5,
+    "drivers": 10,
+    "seed": 5031,
+    "protected": 20000,
+    "market": 50000,
+    "max_mib": 3072,
+    "binary": "/agent/repos/volts/target/release/volts-broker"
+  },
+  "socketsReady": 50,
+  "verifiedAtDrain": 0,
+  "mixedCounts": {
+    "rxBytes": 22879748,
+    "txBytes": 270757298,
+    "initialized": 50,
+    "fillsSent": 100000,
+    "quotesSent": 181938,
+    "fillsAck": 100000,
+    "quotesAck": 177843,
+    "quotesBackpressure": 107421,
+    "fillsBackpressure": 46586,
+    "fillsIngress": 6978
+  },
+  "peakBrokerKiB": 856096,
+  "expectedCritical": 125000,
+  "observedCritical": 0,
+  "status": "incomplete",
+  "sampledCritical": {},
+  "display": {},
+  "reconnect": {},
+  "receipt": {
+    "fills": {
+      "samples": 100000,
+      "p50Ms": 604.793,
+      "p99Ms": 735.165,
+      "p999Ms": 744.68,
+      "maxMs": 746.831
+    },
+    "quotes": {
+      "samples": 177843,
+      "p50Ms": 578.503,
+      "p99Ms": 740.41,
+      "p999Ms": 754.906,
+      "maxMs": 757.652
+    }
+  },
+  "failures": [
+    "TimeoutError: ",
+    "quotes rate or receipt gate",
+    "fills rate or receipt gate",
+    "incomplete recovery or final image",
+    "access and freshness state transitions",
+    "incomplete viewport or filter burst",
+    "display freshness"
+  ],
+  "result": "failed"
+}
