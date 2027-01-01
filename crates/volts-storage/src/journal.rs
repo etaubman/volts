@@ -496,6 +496,9 @@ impl JournalWriter {
         } else {
             next_offset = scan_segment_last_offset(&mut file, &segment_path)? + 1;
         }
+        // A prior open or rollover may have failed after creating the
+        // name. Retry the directory barrier even for an existing segment.
+        crate::checkpoint::sync_dir(&dir)?;
         let segment_bytes = file.metadata()?.len();
         Ok(Self {
             dir,
@@ -1141,7 +1144,11 @@ impl JournalWriter {
         }
         self.segment_id += 1;
         self.segment_path = self.dir.join(format!("segment-{:08}.log", self.segment_id));
-        let next = self.open_rotated_segment()?;
+        // Once the name advances, even a partial header or a failed
+        // directory barrier requires recovery before another append.
+        let next = self
+            .open_rotated_segment()
+            .inspect_err(|e| self.fence(e.to_string()))?;
         // Rotation only changes the destination of future appends. In
         // background mode the next sync still owes the old segment's bytes.
         let old = std::mem::replace(&mut self.file, next);
@@ -1168,7 +1175,10 @@ impl JournalWriter {
             header_crc: 0,
         };
         let header = hdr.encode();
-        self.file.write_all(&header)?;
+        self.file
+            .write_all(&header)
+            .and_then(|()| crate::checkpoint::sync_dir(&self.dir))
+            .inspect_err(|e| self.fence(e.to_string()))?;
         self.segment_bytes = header.len() as u64;
         self.records_in_segment = 0;
         self.sparse_index.clear();
@@ -3009,6 +3019,53 @@ mod wal_sync_safety {
     fn rotate_once(wal: &mut JournalWriter) {
         for offset in 1..=40u64 {
             wal.append_entry(&entry(offset)).unwrap();
+        }
+    }
+
+    #[test]
+    fn wal_open_rechecks_directory_after_failed_barrier() {
+        use crate::faults::{arm, consumed, Action};
+        let dir = TempDir::new().unwrap();
+        for action in [Action::Full, Action::Io] {
+            arm("directory", action);
+            assert!(JournalWriter::open_or_create(dir.path(), [9; 16], 0, 0).is_err());
+            consumed();
+        }
+        let mut wal = open_bg(dir.path(), 4096);
+        wal.append_entry(&entry(1)).unwrap();
+        wal.sync().unwrap();
+        assert_eq!(wal.sync_stats().synced_through, 1);
+    }
+
+    #[test]
+    fn rollover_directory_error_fences_before_next_append() {
+        use crate::faults::{arm, consumed, Action};
+        for background in [true, false] {
+            let dir = TempDir::new().unwrap();
+            let mut wal = open_bg(dir.path(), 4096);
+            wal.set_background_sync(background);
+            wal.append_entry(&entry(1)).unwrap();
+            wal.sync().unwrap();
+            wal.set_max_segment_bytes(1);
+            arm("directory", Action::Io);
+            assert!(wal.append_entry(&entry(2)).is_err());
+            consumed();
+            let stats = wal.sync_stats();
+            assert!(stats.fenced.is_some());
+            assert_eq!(stats.synced_through, if background { 1 } else { 2 });
+            assert!(wal.append_entry(&entry(3)).is_err());
+            assert!(wal.sync().is_err());
+            drop(wal);
+            let mut reopened = JournalWriter::open_or_create(dir.path(), [9; 16], 0, 2).unwrap();
+            reopened.append_entry(&entry(3)).unwrap();
+            reopened.sync().unwrap();
+            let mut seen = Vec::new();
+            scan_entries_after(dir.path(), 0, 3, |row| {
+                seen.push(row.offset);
+                true
+            })
+            .unwrap();
+            assert_eq!(seen, vec![1, 2, 3]);
         }
     }
 
