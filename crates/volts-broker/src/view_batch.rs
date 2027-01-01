@@ -1,8 +1,8 @@
-//! Internal latest-state conflation and QUERY_DIFF_BATCH encoding.
+//! Latest-state conflation and QUERY_DIFF_BATCH encoding.
 //!
-//! P11 uses this sink before any live stream emits batch frames. Protected
-//! events stay fences. Quote replacements collapse to the newest eligible
-//! version at a complete cut.
+//! P11 attaches this sink to opted-in live queries. Protected events stay
+//! fences. Quote replacements collapse to the newest eligible version at a
+//! complete cut.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -205,6 +205,76 @@ pub fn is_fence(event: &ViewEvent) -> bool {
             .as_ref()
             .is_some_and(|data| body_indicates_critical(&data.to_string())),
     }
+}
+
+/// Per-stream latest-state clock. The authorized window is supplied by the
+/// live query planner; this clock only decides when a dirty cut may flush.
+#[derive(Clone, Debug)]
+pub struct LiveLatest {
+    pub period_ms: u64,
+    pub phase_ms: u64,
+    deadline_ms: Option<u64>,
+    dirty: bool,
+    pub stats: SinkStats,
+}
+
+impl LiveLatest {
+    pub fn new(period_ms: u64, phase_ms: u64) -> Self {
+        Self {
+            period_ms,
+            phase_ms,
+            deadline_ms: None,
+            dirty: false,
+            stats: SinkStats::default(),
+        }
+    }
+
+    pub fn deadline_ms(&self) -> Option<u64> {
+        self.deadline_ms
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn observe_quote(&mut self, now_ms: u64) {
+        self.stats.observations += 1;
+        self.dirty = true;
+        if self.deadline_ms.is_none() {
+            self.deadline_ms = Some(next_deadline(now_ms, self.period_ms, self.phase_ms));
+        }
+    }
+
+    pub fn observe_fence(&mut self) {
+        self.stats.observations += 1;
+        self.stats.fences += 1;
+    }
+
+    pub fn due(&self, now_ms: u64) -> bool {
+        self.dirty && self.deadline_ms.is_some_and(|deadline| now_ms >= deadline)
+    }
+
+    pub fn mark_flushed(&mut self, rows: usize) {
+        self.stats.projections += rows as u64;
+        self.dirty = false;
+        self.deadline_ms = None;
+    }
+}
+
+pub fn phase_for(sid: &str, period_ms: u64) -> u64 {
+    let period = period_ms.max(1);
+    let mut hash = 0u64;
+    for byte in sid.as_bytes() {
+        hash = hash.wrapping_mul(16777619).wrapping_add(u64::from(*byte));
+    }
+    hash % period
+}
+
+pub fn requested_period(req: &Value) -> u64 {
+    req.get("periodMs")
+        .and_then(Value::as_u64)
+        .filter(|ms| crate::desk_performance::VIEW_BATCH_PERIODS_MS.contains(ms))
+        .unwrap_or(crate::desk_performance::VIEW_BATCH_DEFAULT_PERIOD_MS)
 }
 
 pub fn next_deadline(now_ms: u64, period_ms: u64, phase_ms: u64) -> u64 {

@@ -2970,7 +2970,7 @@ Public items extracted from source. Each entry lists owner, signature, parameter
 
 Maintainer generation commands are in [About this guide](https://volts.ethantaubman.com/#about) and `docs/website.md`.
 
-**548** public items documented. Evidence: **0** live, **86** compiled, **207** parsed, **4** symbol-only, **251** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
+**549** public items documented. Evidence: **0** live, **86** compiled, **208** parsed, **4** symbol-only, **251** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
 
 The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See `website/data/wire-registry.json`.
 
@@ -2994,9 +2994,9 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | [Negotiated capabilities](https://volts.ethantaubman.com/#wire) | 18 | 0 | 18 | 0 | 0 |
 | [HTTP endpoints](https://volts.ethantaubman.com/#http) | 38 | 0 | 38 | 0 | 0 |
 | [Binary frames](https://volts.ethantaubman.com/#binary) | 5 | 0 | 0 | 5 | 0 |
-| [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 38 | 0 | 38 | 0 | 0 |
+| [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 39 | 0 | 39 | 0 | 0 |
 | [Error codes](https://volts.ethantaubman.com/#errors) | 24 | 0 | 24 | 0 | 0 |
-| Total | 548 | 86 | 207 | 251 | 4 |
+| Total | 549 | 86 | 208 | 251 | 4 |
 
 ## Broker CLI flags[#](https://volts.ethantaubman.com/#api/api-cli-flag)
 
@@ -3518,6 +3518,29 @@ Example
 
 ```
 cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-view-batches
+```
+
+`--dx-replaceable-topic`
+
+**Signature.** `--dx-replaceable-topic `
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--dx-replaceable-topic` | Requires a value |
+| docs | `—` | Approve one topic for latest-state delivery. Repeat for each topic. Empty means none. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-view-batches --dx-replaceable-topic orders
 ```
 
 `--dx-share-plans`
@@ -17266,7 +17289,7 @@ PlannedIn progressBlockedShipped, behind flagDefault
 | --- | --- | --- | --- | --- | --- |
 | [Multi-topic publish batching](https://volts.ethantaubman.com/#roadmap/desk-1) | Lets a publisher that declares independent topics stage work by topic while keeping same-topic order. | Desk Performance A | P03–P06 | In progress | [#296](https://github.com/etaubman/volts/pull/296) |
 | [Event-driven live subscriptions](https://volts.ethantaubman.com/#roadmap/desk-2) | Wakes exact live queries and changefeeds from a complete commit signal instead of a periodic poll. | Desk Performance B | P07–P09 | Planned | — |
-| [Pre-serialization conflation with viewport batches](https://volts.ethantaubman.com/#roadmap/desk-3) | Sends opted-in replaceable state as timed viewport batches after conflating typed quote changes. | Desk Performance C | P10–P13 | In progress | [#285](https://github.com/etaubman/volts/pull/285) |
+| [Pre-serialization conflation with viewport batches](https://volts.ethantaubman.com/#roadmap/desk-3) | Sends opted-in replaceable state as timed viewport batches after conflating typed quote changes. | Desk Performance C | P10–P13 | In progress | [#285](https://github.com/etaubman/volts/pull/285), [#287](https://github.com/etaubman/volts/pull/287) |
 | [Shared live queries](https://volts.ethantaubman.com/#roadmap/desk-4) | Shares one authorized evaluation and rank plan across matching live queries, with private delivery per subscriber. | Desk Performance D | P14–P16 | Planned | — |
 | [SBE and pluggable codecs](https://volts.ethantaubman.com/#roadmap/e05) | Adds an opt-in native SBE codec and a codec registry. Protobuf is a later adapter under the same registry. | Enhancements 05–15 · E05 | P21–P23, S00–S16 | Planned | — |
 | [Partitioning and core affinity](https://volts.ethantaubman.com/#roadmap/e06) | Runs bounded owner pools on assigned cores with explicit key partitions. | Enhancements 05–15 · E06 | P24–P26 | Planned | — |
@@ -17425,12 +17448,12 @@ Measured resultsNot yet measured
 
 StatusIn progress
 
-PRs[#285](https://github.com/etaubman/volts/pull/285)
+PRs[#285](https://github.com/etaubman/volts/pull/285), [#287](https://github.com/etaubman/volts/pull/287)
 
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
-| P10 | Ratify latest-state protocol and client compatibility | P01 P02 | In progress | [#285](https://github.com/etaubman/volts/pull/285) |
-| P11 | Conflate typed quote changes at a complete cut | P09 P10 | Planned | — |
+| P10 | Ratify latest-state protocol and client compatibility | P01 P02 | Shipped, behind flag | [#285](https://github.com/etaubman/volts/pull/285) |
+| P11 | Conflate typed quote changes at a complete cut | P09 P10 | In progress | [#287](https://github.com/etaubman/volts/pull/287) |
 | P12 | Encode and deliver atomic viewport batches | P11 | Planned | — |
 | P13 | Validate timing, viewport edits and critical traffic | P12 | Planned | — |
 

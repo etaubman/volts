@@ -34,7 +34,7 @@ pub mod commit_signal;
 mod config;
 mod conflation;
 pub use view_batch::{
-    encode_window_group, EncodeRequest, LatestState, ViewEvent, ViewEventKind, ViewRow,
+    encode_window_group, EncodeRequest, LatestState, LiveLatest, ViewEvent, ViewEventKind, ViewRow,
 };
 mod defaults;
 pub mod demo;

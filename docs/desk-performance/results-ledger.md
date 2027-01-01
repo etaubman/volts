@@ -32,3 +32,16 @@ Host: 4-CPU cloud guest. Candidate revision is the P09 branch with `--dx-commit-
 | changed-row-display-p99 | ≤500 ms | 100-user low-rate wake screen 905.207 ms; control 901.431 ms | FAIL |
 
 Owner i9 paired 30 s rounds: BLOCKED. Replay the 100-user low-rate desk command with a wake wrapper around the candidate binary.
+
+## Track C · P11
+
+Host: 4-CPU cloud guest. Same release binary. Control is an exact `SUBSCRIBE_QUERY`. Candidate enables `--dx-commit-wake --dx-view-batches --dx-replaceable-topic orders` and a negotiated latest-state query at 250 ms. Five interleaved rounds, 200 replacements of key A. Raw pairs: [evidence/p11-c-pair.json](evidence/p11-c-pair.json).
+
+| Gate | Frozen target | Measured | Verdict |
+| --- | --- | --- | --- |
+| C-benefit messages | ≥90% fewer market application messages | exact median 200; latest median 1; reduction 99.5% | PASS |
+| C-benefit rows | ≥50% fewer projected row constructions | exact median 201; latest median 1; reduction 99.5% | PASS |
+| C-guardrail freshness | model freshness ≤500 ms | burst screen latest max age 22.316 ms; paced 5 ms writes p99 248.881 ms | PASS |
+| changed-row-display-p99 | ≤500 ms | paced publish-to-batch p99 248.881 ms on this screen; browser paint not measured | PASS on this screen |
+
+The burst finished inside one 250 ms period, so the candidate emitted one final batch. The paced run wrote every 5 ms for 200 updates and flushed on the 250 ms clock.

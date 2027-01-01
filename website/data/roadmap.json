@@ -422,8 +422,14 @@
         {
           "number": 285,
           "url": "https://github.com/etaubman/volts/pull/285",
-          "merged": false,
+          "merged": true,
           "note": "P10 latest-state protocol"
+        },
+        {
+          "number": 287,
+          "url": "https://github.com/etaubman/volts/pull/287",
+          "merged": false,
+          "note": "P11 live latest-state conflation"
         }
       ],
       "goal": "Reduce serialization of intermediate replaceable quotes for opted-in viewport subscribers.",
@@ -449,12 +455,12 @@
             "P01",
             "P02"
           ],
-          "status": "In progress",
+          "status": "Shipped, behind flag",
           "prs": [
             {
               "number": 285,
               "url": "https://github.com/etaubman/volts/pull/285",
-              "merged": false,
+              "merged": true,
               "note": "P10 latest-state protocol"
             }
           ],
@@ -468,8 +474,15 @@
             "P09",
             "P10"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 287,
+              "url": "https://github.com/etaubman/volts/pull/287",
+              "merged": false,
+              "note": "P11 live latest-state conflation"
+            }
+          ],
           "gates": 3
         },
         {

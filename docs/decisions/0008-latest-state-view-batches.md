@@ -1,6 +1,6 @@
 # ADR 0008: Latest-state view batch protocol
 
-**Status:** Accepted as the P10 wire contract. The sender is not active.  
+**Status:** Accepted. P11 activates the live sender for opted-in latest-state queries.  
 **Date:** 2026-12-31
 
 ## Context
@@ -10,7 +10,7 @@ P01 froze opt-in switches and kept exact query delivery. Track C needs a version
 ## Decision
 
 - Capability name: `dx_view_batch_v1`. It requires `dx_extensions_v1` and `dx_live_query_v1`.
-- Advertise the capability only after the broker emits `QUERY_DIFF_BATCH`, the TypeScript reducer accepts it, and a real client agrees. Until then WELCOME omits the entry even if `--dx-view-batches` is on.
+- Advertise the capability only after the broker emits `QUERY_DIFF_BATCH`, the TypeScript reducer accepts it, and a real client agrees. P11 does that for opted-in latest-state queries. Exact subscriptions stay unchanged.
 - An echoed HELLO name is not proof. Clients accept optimized frames only after a positive `WELCOME.extensions.dx_view_batch_v1.version` of 1.
 - Per-request activation uses `SUBSCRIBE_QUERY` with `delivery: "latest"`, `scope: "replaceable_state"` and `periodMs` in `{50, 100, 250, 500}`. Default period is 250 ms.
 - Eligibility is a positive server list of replaceable topics. Topic names are not inferred from spelling. The default list is empty.

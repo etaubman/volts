@@ -92,15 +92,15 @@ async fn echoed_capability_without_extensions_sends_no_optimized_data() {
 }
 
 #[tokio::test]
-async fn switch_on_still_omits_unready_capability() {
+async fn switch_on_advertises_ready_capability() {
     let url = with_settings(enabled()).await;
     let (_ws, welcome) = connect(
         &url,
         vec!["dx_extensions_v1", "dx_live_query_v1", "dx_view_batch_v1"],
     )
     .await;
-    assert!(
-        welcome["extensions"].get("dx_view_batch_v1").is_none(),
+    assert_eq!(
+        welcome["extensions"]["dx_view_batch_v1"]["version"], 1,
         "{welcome}"
     );
 }
@@ -136,10 +136,7 @@ async fn latest_on_changefeed_or_unapproved_topic_is_refused() {
         }),
     )
     .await;
-    assert_eq!(
-        refused_topic["code"], "UNSUPPORTED_CAPABILITY",
-        "{refused_topic}"
-    );
+    assert_eq!(refused_topic["code"], "UNSUPPORTED", "{refused_topic}");
 
     let ack = call(
         &mut query,
