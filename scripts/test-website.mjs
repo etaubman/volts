@@ -669,6 +669,8 @@ try {
   assert.equal(overviewRows[2][0], "Pre-serialization conflation with viewport batches");
   assert.equal(overviewRows[2][4], "In progress");
   assert.equal(overviewRows[3][0], "Shared live queries");
+  assert.equal(overviewRows[1][4], "Shipped, behind flag");
+  assert.equal(overviewRows[3][4], "In progress");
   assert.equal(overviewRows[4][0], "SBE and pluggable codecs");
   assert.equal(overviewRows[14][0], "Hardware-aware profiles");
   assert.equal(overviewRows[15][0], "VOLTS Connect platform");
@@ -677,10 +679,10 @@ try {
   assert.equal(overviewRows.at(-1)[0], "IBM MQ · both");
   assert.ok(overviewRows.every((row) => ["Planned", "In progress", "Blocked", "Shipped, behind flag", "Default"].includes(row[4])));
   assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").count(), 3);
-  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).locator("td").nth(3).innerText(), "In progress");
-  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(1).locator("td").nth(3).innerText(), "In progress");
-  assert.match(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).innerText(), /#272/);
-  assert.equal(await page.locator("#connect-platform-phases tbody tr").nth(0).locator("td").nth(3).innerText(), "In progress");
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).locator("td").nth(3).innerText(), "Shipped, behind flag");
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(1).locator("td").nth(3).innerText(), "Shipped, behind flag");
+  assert.match(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).innerText(), /#277/);
+  assert.equal(await page.locator("#connect-platform-phases tbody tr").nth(0).locator("td").nth(3).innerText(), "Shipped, behind flag");
   assert.match(await page.locator("#e05").innerText(), /SBE and pluggable codecs/);
   assert.match(await page.locator("#page-roadmap").innerText(), /codec_registry/);
   assert.match(await page.locator("#page-roadmap").innerText(), /Protobuf is a later adapter/);
@@ -691,10 +693,11 @@ try {
   assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
   await page.selectOption("#roadmap-track", "all");
   await page.selectOption("#roadmap-status", "In progress");
-  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 3);
+  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
   assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(0).innerText(), /Multi-topic publish batching/);
   assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(1).innerText(), /Pre-serialization conflation with viewport batches/);
-  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(2).innerText(), /VOLTS Connect platform/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(2).innerText(), /Shared live queries/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(3).innerText(), /VOLTS Connect platform/);
   await page.selectOption("#roadmap-status", "all");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + "#roadmap");

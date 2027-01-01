@@ -446,11 +446,13 @@ Shell
 git log v0.1.4..main --oneline
 ```
 
-Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.
+Changes on `main` since tag v0.1.4, prepared for v0.2.0. v0.2.0 is not tagged yet. The [changelog](https://volts.ethantaubman.com/#changelog) has the release notes.
 
 ## Shipped capabilities[#](https://volts.ethantaubman.com/#whats-new/whats-new-shipped)
 
-v0.1.4 includes raw `SUBSCRIBE_VIEWPORT` windows, negotiated live queries, and opt-in transactions and named queues. Future coalesced frame caps are a separate proposal.
+Since v0.1.4, `main` adds five Desk Performance broker switches, all off by default. `--dx-commit-wake` moves ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers from the 20 ms poll to a commit signal. `--multi-topic-publish`, `--dx-view-batches` and `--dx-share-plans` are reserved in this revision, and `--dx-plan-shadow` only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate `connect/` workspace; the broker does not start it, and no external adapter ships. See [Changelog](https://volts.ethantaubman.com/#changelog).
+
+v0.1.4 includes raw `SUBSCRIBE_VIEWPORT` windows, negotiated live queries, and opt-in transactions and named queues.
 
 ## New documentation[#](https://volts.ethantaubman.com/#whats-new/whats-new-docs)
 
@@ -2970,7 +2972,7 @@ Public items extracted from source. Each entry lists owner, signature, parameter
 
 Maintainer generation commands are in [About this guide](https://volts.ethantaubman.com/#about) and `docs/website.md`.
 
-**548** public items documented. Evidence: **0** live, **86** compiled, **207** parsed, **4** symbol-only, **251** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
+**548** public items documented. Evidence: **0** live, **81** compiled, **207** parsed, **9** symbol-only, **251** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
 
 The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See `website/data/wire-registry.json`.
 
@@ -2985,7 +2987,7 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | [Python SDK](https://volts.ethantaubman.com/#examples/python-readings) | 34 | 6 | 0 | 28 | 0 |
 | [C SDK](https://volts.ethantaubman.com/#examples/c-readings) | 9 | 3 | 0 | 6 | 0 |
 | [C++ SDK](https://volts.ethantaubman.com/#examples/cpp-readings) | 11 | 0 | 0 | 11 | 0 |
-| [Java SDK](https://volts.ethantaubman.com/#examples/java-readings) | 10 | 5 | 0 | 5 | 0 |
+| [Java SDK](https://volts.ethantaubman.com/#examples/java-readings) | 10 | 0 | 0 | 5 | 5 |
 | [C# SDK](https://volts.ethantaubman.com/#examples/csharp-readings) | 7 | 0 | 0 | 3 | 4 |
 | [Go SDK](https://volts.ethantaubman.com/#sdks/sdks-negotiated-clients) | 15 | 4 | 0 | 11 | 0 |
 | [Embed API](https://volts.ethantaubman.com/#api/api-sdk-method) | 14 | 0 | 0 | 14 | 0 |
@@ -2996,7 +2998,7 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | [Binary frames](https://volts.ethantaubman.com/#binary) | 5 | 0 | 0 | 5 | 0 |
 | [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 38 | 0 | 38 | 0 | 0 |
 | [Error codes](https://volts.ethantaubman.com/#errors) | 24 | 0 | 24 | 0 | 0 |
-| Total | 548 | 86 | 207 | 251 | 4 |
+| Total | 548 | 81 | 207 | 251 | 9 |
 
 ## Broker CLI flags[#](https://volts.ethantaubman.com/#api/api-cli-flag)
 
@@ -13589,7 +13591,7 @@ volts_session_publish(session, "update", "sensors", "S-1048", "{\"status\":\"ONL
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -13629,7 +13631,7 @@ session.supports("snapshot");
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -13651,7 +13653,7 @@ session.subscribe("online", "sensors", "/status = 'ONLINE'");
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -13673,7 +13675,7 @@ session.publish("sensors", "S-1048", Map.of("status", "ONLINE", "value", "0"));
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -13695,7 +13697,7 @@ session.unsubscribe("online", 1);
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -16804,6 +16806,151 @@ For a fresh measurement, match the build and acknowledgement level on an isolate
 
 Release notes for Volts, starting with v0.1.4.
 
+## Volts v0.2.0[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-volts-v0-2-0)
+
+This note covers the changes on `main` since [v0.1.4](https://github.com/etaubman/volts/releases/tag/v0.1.4), through `c26a91f`, plus these release notes. It changes no default.
+
+Package versions in this checkout stay `0.0.0-f1` / `0.0.0.dev1`, matching v0.1.0 through v0.1.4. The public version is the Git tag.
+
+### Highlights[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-highlights)
+
+- **Desk Performance switches ([#277](https://github.com/etaubman/volts/pull/277)).** Five broker switches, all off by default, with startup checks for unsupported combinations. Protected `GET /admin/v1/diagnostics` reports the requested and effective switches under `deskPerformance`. See [P01](https://github.com/etaubman/volts/blob/main/docs/desk-performance/p01-opt-in.md) and [ADR 0007](https://github.com/etaubman/volts/blob/main/docs/decisions/0007-desk-performance-defaults.md).
+
+- **Event-driven live subscriptions, Track B P07–P09 ([#284](https://github.com/etaubman/volts/pull/284), [#290](https://github.com/etaubman/volts/pull/290), [#295](https://github.com/etaubman/volts/pull/295)).** With `--dx-commit-wake`, ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers wait on a complete-cut commit signal instead of the 20 ms poll. Protected changefeed batches and market query batches use separate bounded queues, and the session prefers the protected queue. Joins, event windows and aggregates keep the 20 ms poll.
+
+- **Publish preparation, Track A P03 ([#296](https://github.com/etaubman/volts/pull/296)).** Payload preparation is separated from owner handoff and reply release. Default JSON sessions keep the serial same-topic run. Independent-topic publish is not active.
+
+- **Latest-state protocol, Track C P10 ([#285](https://github.com/etaubman/volts/pull/285)).** The `QUERY_DIFF_BATCH` contract and fixture consumers are frozen. The broker does not emit `QUERY_DIFF_BATCH` frames in this revision.
+
+- **Shared-plan identity, Track D P14 ([#286](https://github.com/etaubman/volts/pull/286)).** A private structural identity and a broker-scoped registry for live queries. With `--dx-commit-wake`, `--dx-share-plans` and `--dx-plan-shadow` all on, the registry records shadow attaches. Private evaluators stay authoritative.
+
+- **VOLTS Connect F00–F06 ([#279](https://github.com/etaubman/volts/pull/279), [#280](https://github.com/etaubman/volts/pull/280), [#282](https://github.com/etaubman/volts/pull/282), [#283](https://github.com/etaubman/volts/pull/283), [#303](https://github.com/etaubman/volts/pull/303), [#304](https://github.com/etaubman/volts/pull/304), [#305](https://github.com/etaubman/volts/pull/305)).** A separate Cargo workspace under [`connect/`](https://github.com/etaubman/volts/blob/main/docs/../connect/Cargo.toml) with route contracts and the offline `volts-connect validate` command, a SQLite durable inbox, strict VOLTS receipt checks, a lossless snapshot reader, JSON, Avro and Protobuf decoding against pinned schemas, and a bounded runtime with fair scheduling and fenced epochs. The root workspace excludes `connect/`, and the broker does not start it. No external adapter ships in this revision.
+
+- **Roadmap page ([#272](https://github.com/etaubman/volts/pull/272), [#278](https://github.com/etaubman/volts/pull/278)).** The guide has a Roadmap page generated from [`website/data/roadmap.json`](https://github.com/etaubman/volts/blob/main/docs/../website/data/roadmap.json).
+
+### Opt-in switches[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-opt-in-switches)
+
+Every switch below is off by default. There is no environment variable or config-file key for these switches; pass them on the `volts-broker` command line. Flag definitions are in [`crates/volts-broker/src/main.rs`](https://github.com/etaubman/volts/blob/main/docs/../crates/volts-broker/src/main.rs), and the dependency checks are in [`crates/volts-broker/src/desk_performance.rs`](https://github.com/etaubman/volts/blob/main/docs/../crates/volts-broker/src/desk_performance.rs).
+
+| Switch | Default | Requires | Behavior on `main` at `bed55bb` | Status |
+| --- | --- | --- | --- | --- |
+| `--dx-commit-wake` | Off | none | Ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers drain on the commit signal. Protected and market DX output use separate queues. Joins, windows and aggregates keep the 20 ms poll. | Opt-in, works when enabled |
+| `--multi-topic-publish` | Off | none | Stages already-available volatile publishes by canonical topic when a publisher-only session negotiates `dx_multi_topic_publish_v1` and sets `independentTopics: true`. Dispatch is still serial and replies keep session order. Journaled brokers stay serial. | Experimental: staging works; no throughput benefit yet |
+| `--dx-view-batches` | Off | `--dx-commit-wake` | Reserved. Exact query delivery stays in force, and no `QUERY_DIFF_BATCH` frames are sent. | Experimental, reserved |
+| `--dx-share-plans` | Off | `--dx-commit-wake` | Each live query keeps a private evaluator unless `--dx-plan-shadow` is also on. | Experimental, reserved |
+| `--dx-plan-shadow` | Off | `--dx-share-plans` | Records shadow registry attaches. Private output stays authoritative. | Experimental, diagnostics only |
+
+Startup rejects `--dx-view-batches` or `--dx-share-plans` without `--dx-commit-wake`, and `--dx-plan-shadow` without `--dx-share-plans`.
+
+Enable commit wake:
+
+`cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake`
+
+Enable the shadow registry:
+
+`cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-share-plans --dx-plan-shadow`
+
+`VOLTS_DX_FORCE_PRIVATE_PLANS=1` forces a private evaluator while the shadow registry is on ([`crates/volts-broker/src/plan_registry.rs`](https://github.com/etaubman/volts/blob/main/docs/../crates/volts-broker/src/plan_registry.rs)). `VOLTS_DESK_TRACE=on` turns on Desk Performance tracing, which is otherwise off.
+
+To roll back commit wake, restart the broker without `--dx-commit-wake`. Eligible streams return to the 20 ms poll.
+
+The clap help text for `--dx-commit-wake` still says it does not change the 20 ms poll until the mode works. P08 and P09 changed that behavior; the help text was not updated.
+
+This revision does not advertise `dx_multi_topic_publish_v1`, `dx_view_batch_v1` or any other new Desk Performance capability, even when the matching switch is on.
+
+### Connect[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-connect)
+
+Connect has no broker switch. Build and test it from its own workspace:
+
+`cargo test --manifest-path connect/Cargo.toml --workspace --locked`
+
+Validate route files without opening a socket:
+
+`cargo run --manifest-path connect/Cargo.toml --locked -p connect-cli -- validate connect/fixtures/kafka_inbound.json`
+
+### Changes already on main since v0.1.4[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-changes-already-on-main-since-v0-1-4)
+
+- **Default topic and template names ([#261](https://github.com/etaubman/volts/pull/261)).** This change landed on `main` after v0.1.4 and is not new in this release. The default broker topic is `events` and `volts init` uses the `starter` template. `orders` and `trading` remain deprecated aliases for one release. See [unreleased notes](https://github.com/etaubman/volts/blob/main/docs/releases/unreleased.md).
+
+- **Viewport sort and PATCH validation ([#270](https://github.com/etaubman/volts/pull/270)).** `SUBSCRIBE_VIEWPORT` treats `sort` as an alias for `orderBy` and rejects unknown viewport fields. `PATCH` rejects undecodable operations instead of applying the remaining ones.
+
+- **Guide fixes.** The developer guide was rewritten and corrected after v0.1.4 ([#262](https://github.com/etaubman/volts/pull/262) through [#271](https://github.com/etaubman/volts/pull/271)).
+
+- **CI ([#300](https://github.com/etaubman/volts/pull/300), [#302](https://github.com/etaubman/volts/pull/302)).** Heavy jobs are skipped for docs-only and stacked pull requests, and guide loopback checks wait for the broker WebSocket listener.
+
+### Measurements[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-measurements)
+
+The reporter fix is [#310](https://github.com/etaubman/volts/pull/310), merged before this release. Before it, `scripts/paired-bench.mjs` could mislabel which latency threshold a run met. Its rescore finds no PASS/FAIL flips in the results committed on `main`, except that the Track B guardrail row is now "PASS for missed last write and mixed p99; busy spin not measured". The numbers below are copied from committed evidence files.
+
+Track B paired latency on a 4-CPU cloud guest, five interleaved rounds, client publish-to-CHANGE. Control is the same binary with `--dx-commit-wake` off. Source: [p09-b-pair.json](https://github.com/etaubman/volts/blob/main/docs/desk-performance/evidence/p09-b-pair.json).
+
+| Measure | Control, median of round p99 | `--dx-commit-wake`, median of round p99 | Rescored result |
+| --- | --- | --- | --- |
+| Sparse streams | 11.619 ms | 1.549 ms | 86.7% lower. Descriptive only: 40 samples per arm per round. |
+| Residual backlog drain | 129 of 129 rows in every round | 129 of 129 rows in every round | PASS |
+| Missed last write | 0 | 0 | PASS |
+| Mixed streams | 20.772 ms | 0.683 ms | Guardrail row: PASS for missed last write and mixed p99; busy spin not measured |
+
+100-user low-rate desk screen, changed-row display p99: 901.431 ms with the switch off ([p09-desk-100-low-control.json](https://github.com/etaubman/volts/blob/main/docs/desk-performance/evidence/p09-desk-100-low-control.json)) and 905.207 ms with `--dx-commit-wake` ([p09-desk-100-low-wake.json](https://github.com/etaubman/volts/blob/main/docs/desk-performance/evidence/p09-desk-100-low-wake.json)). The changed-row display p99 is still FAIL (905 vs 901 ms) against the 500 ms limit.
+
+Results on open pull requests, not on `main`:
+
+- Track A ([#299](https://github.com/etaubman/volts/pull/299)): the p99 ACK guardrail rescores INVALID, because the arms ran unpaced instead of at matched load. The Track A benefit is FAIL (+7.3%).
+
+- Track C P11 ([#287](https://github.com/etaubman/volts/pull/287)): changed-row display is INVALID (it measured publish-to-batch age, not screen paint).
+
+i9-13900KF paired runs[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-i9-13900kf-paired-runs)
+Build `ef5f89f` (`main`), release profile, broker pinned to performance cores 0–7 and load generator to cores 8–15. Control and candidate are the same binary; the candidate adds `--dx-commit-wake`. No CI jobs or other heavy processes ran during any timed run. Verdicts were scored by hand against the frozen thresholds.
+
+Track B latency pair, five interleaved rounds. Descriptive only: 40 samples per arm per round, so each round's p99 is its maximum.
+
+| Measure | Control, median of round p99 | `--dx-commit-wake`, median of round p99 | Result |
+| --- | --- | --- | --- |
+| Sparse streams | 20.492 ms | 0.466 ms | 97.7% lower (target ≥75%): PASS |
+| Mixed streams | 20.450 ms | 0.323 ms | 0.016× control (limit ≤1.05×): PASS |
+| Residual backlog drain | 129 of 129 rows in 5 of 5 rounds | 129 of 129 rows in 5 of 5 rounds | PASS |
+| Missed last write | 0 | 0 | PASS |
+
+Baseline (P00, all switches off) rate gates fail on this machine. Fills reached 82–86% of the offered rate and quotes 31–32% in the full-rate runs, against a target of ≥95%. Sustained 70k/s is not met. The 500-user peak memory was 1,748.8 MiB, under the 3,072 MiB cap.
+
+100-user low-rate desk screen, changed-row display p99, five interleaved 30-second rounds: 7,110.7 ms with the switch off and 7,115.8 ms with `--dx-commit-wake` (medians). Both fail the 500 ms limit.
+
+Not yet measured: all-user pooled p99, healthy-reader age, repair time and drain time. No tool in the repository measures them against a live broker yet.
+
+### Known issues[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-known-issues)
+
+- **Changed-row display tail.** Changed-row display p99 fails the 500 ms limit with the switch on and off. It grows with run length: about 0.9 s in 5-second runs and about 7.1 s in 30-second runs on the i9. The suspected cause is the load driver's model of the screen rather than broker delivery. This is under investigation and is not fixed in this release.
+
+- **Baseline rate gates fail.** The ≥95% offered-rate and sustained 70k/s gates are not met.
+
+- **Some gates not yet measured.** All-user pooled p99, healthy-reader age, repair time and drain time have no live measurement yet.
+
+- **View-batch reducers disagree.** The TypeScript and Python `QUERY_DIFF_BATCH` fixture consumers can disagree depending on how a batch is split, and the Python consumer accepts some malformed input. A fix is open in [#307](https://github.com/etaubman/volts/pull/307). The broker does not send these frames in this revision.
+
+- **Track C batch work deferred.** P11 is open in [#287](https://github.com/etaubman/volts/pull/287). P12 and P13 are deferred.
+
+- **Track A P05 and P06 open.** Concurrent owner lanes ([#298](https://github.com/etaubman/volts/pull/298)) conflict with `main`, and [#299](https://github.com/etaubman/volts/pull/299) waits on it.
+
+- **Track D P16 conflicting.** [#294](https://github.com/etaubman/volts/pull/294) conflicts with its base branch.
+
+- **Connect F07 and later deferred.** F07 is open in [#306](https://github.com/etaubman/volts/pull/306).
+
+- **Connect scheduling, settlement and fencing defects.** Review found defects in the Connect runtime, including byte accounting that does not follow record size and live records skipped without an error. The fix is deferred.
+
+- **Stale help text.** `--dx-commit-wake` help text does not describe the P08 behavior.
+
+### Later additions[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-later-additions)
+
+- **Independent-topic staging, Track A P04 ([#297](https://github.com/etaubman/volts/pull/297)).** With `--multi-topic-publish`, WELCOME advertises `dx_multi_topic_publish_v1`, and eligible publishes with `independentTopics: true` are grouped by canonical topic owner. Dispatch stays serial, so no Track A benefit or rate gate is claimed. See [P04 topic staging](https://github.com/etaubman/volts/blob/main/docs/desk-performance/p04-topic-staging.md).
+
+- **Benchmark reporter verdicts, Q01 ([#310](https://github.com/etaubman/volts/pull/310)).** `scripts/paired-bench.mjs` scores each threshold with exact per-threshold counts, gives separate validity, correctness, load and latency verdicts, and no longer treats zero-sample or missing-counter reports as correct. `node scripts/paired-bench.mjs --rescore ` rescores saved results.
+
+- **Shared ranked evaluator, Track D P15 ([#292](https://github.com/etaubman/volts/pull/292)).** An incremental ranked evaluator with a retention ring, used as a shadow oracle. Private per-stream evaluators stay authoritative and shared delivery stays off. See [P15 ranked evaluator](https://github.com/etaubman/volts/blob/main/docs/desk-performance/p15-ranked-eval.md).
+
+### Upgrade notes[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-upgrade-notes)
+
+Follow [upgrade and rollback](https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md). This release changes no default. A broker started without the new switches behaves as it did on `main` before them: serial publish runs, the 20 ms DX poll and exact query delivery. Leave every Desk Performance switch off to keep that behavior. Journal segment versions are unchanged by this release.
+
 ## Volts v0.1.4[#](https://volts.ethantaubman.com/#changelog/changelog-volts-v0-1-4)
 
 This note covers the weekly tag after [v0.1.3](https://github.com/etaubman/volts/releases/tag/v0.1.3). It includes broker throughput work already on `main` ([#253](https://github.com/etaubman/volts/pull/253), [#254](https://github.com/etaubman/volts/pull/254), [#255](https://github.com/etaubman/volts/pull/255)), the negotiated application APIs from [#256](https://github.com/etaubman/volts/pull/256) through commit `08f89ab`, and the remaining `release/v0.1.4` harness and crash-consistency fixes that those pull requests had not already landed.
@@ -17264,10 +17411,10 @@ PlannedIn progressBlockedShipped, behind flagDefault
 
 | Name | What it gives you | Track | Phases | Status | PRs |
 | --- | --- | --- | --- | --- | --- |
-| [Multi-topic publish batching](https://volts.ethantaubman.com/#roadmap/desk-1) | Lets a publisher that declares independent topics stage work by topic while keeping same-topic order. | Desk Performance A | P03–P06 | In progress | [#296](https://github.com/etaubman/volts/pull/296) |
-| [Event-driven live subscriptions](https://volts.ethantaubman.com/#roadmap/desk-2) | Wakes exact live queries and changefeeds from a complete commit signal instead of a periodic poll. | Desk Performance B | P07–P09 | Planned | — |
-| [Pre-serialization conflation with viewport batches](https://volts.ethantaubman.com/#roadmap/desk-3) | Sends opted-in replaceable state as timed viewport batches after conflating typed quote changes. | Desk Performance C | P10–P13 | In progress | [#285](https://github.com/etaubman/volts/pull/285) |
-| [Shared live queries](https://volts.ethantaubman.com/#roadmap/desk-4) | Shares one authorized evaluation and rank plan across matching live queries, with private delivery per subscriber. | Desk Performance D | P14–P16 | Planned | — |
+| [Multi-topic publish batching](https://volts.ethantaubman.com/#roadmap/desk-1) | Lets a publisher that declares independent topics stage work by topic while keeping same-topic order. | Desk Performance A | P03–P06 | In progress | [#296](https://github.com/etaubman/volts/pull/296), [#297](https://github.com/etaubman/volts/pull/297), [#298](https://github.com/etaubman/volts/pull/298), [#299](https://github.com/etaubman/volts/pull/299) |
+| [Event-driven live subscriptions](https://volts.ethantaubman.com/#roadmap/desk-2) | Wakes exact live queries and changefeeds from a complete commit signal instead of a periodic poll. | Desk Performance B | P07–P09 | Shipped, behind flag | [#284](https://github.com/etaubman/volts/pull/284), [#290](https://github.com/etaubman/volts/pull/290), [#295](https://github.com/etaubman/volts/pull/295) |
+| [Pre-serialization conflation with viewport batches](https://volts.ethantaubman.com/#roadmap/desk-3) | Sends opted-in replaceable state as timed viewport batches after conflating typed quote changes. | Desk Performance C | P10–P13 | In progress | [#285](https://github.com/etaubman/volts/pull/285), [#287](https://github.com/etaubman/volts/pull/287), [#289](https://github.com/etaubman/volts/pull/289) |
+| [Shared live queries](https://volts.ethantaubman.com/#roadmap/desk-4) | Shares one authorized evaluation and rank plan across matching live queries, with private delivery per subscriber. | Desk Performance D | P14–P16 | In progress | [#286](https://github.com/etaubman/volts/pull/286), [#292](https://github.com/etaubman/volts/pull/292), [#294](https://github.com/etaubman/volts/pull/294) |
 | [SBE and pluggable codecs](https://volts.ethantaubman.com/#roadmap/e05) | Adds an opt-in native SBE codec and a codec registry. Protobuf is a later adapter under the same registry. | Enhancements 05–15 · E05 | P21–P23, S00–S16 | Planned | — |
 | [Partitioning and core affinity](https://volts.ethantaubman.com/#roadmap/e06) | Runs bounded owner pools on assigned cores with explicit key partitions. | Enhancements 05–15 · E06 | P24–P26 | Planned | — |
 | [Shared memory and Aeron IPC](https://volts.ethantaubman.com/#roadmap/e07) | Adds a Linux shared-memory session path and a qualified Aeron IPC comparison. | Enhancements 05–15 · E07 | P27–P29 | Planned | — |
@@ -17279,7 +17426,7 @@ PlannedIn progressBlockedShipped, behind flagDefault
 | [Native framed TCP](https://volts.ethantaubman.com/#roadmap/e13) | Adds a length-delimited TCP session that reuses the existing semantic decoder. | Enhancements 05–15 · E13 | P45–P47 | Planned | — |
 | [Adaptive batching and backpressure](https://volts.ethantaubman.com/#roadmap/e14) | Adapts ready-prefix drains and admission from measured pressure, including persistence and desk traffic. | Enhancements 05–15 · E14 | P48–P50 | Planned | — |
 | [Hardware-aware profiles](https://volts.ethantaubman.com/#roadmap/e15) | Applies a host-specific placement profile from a topology and capability manifest. | Enhancements 05–15 · E15 | P51–P53 | Planned | — |
-| [VOLTS Connect platform](https://volts.ethantaubman.com/#roadmap/connect-platform) | Provides the shared connector runtime, contracts, recovery store and operator surfaces for adapters. | VOLTS Connect | F00–F13 | In progress | — |
+| [VOLTS Connect platform](https://volts.ethantaubman.com/#roadmap/connect-platform) | Provides the shared connector runtime, contracts, recovery store and operator surfaces for adapters. | VOLTS Connect | F00–F13 | In progress | [#279](https://github.com/etaubman/volts/pull/279), [#280](https://github.com/etaubman/volts/pull/280), [#282](https://github.com/etaubman/volts/pull/282), [#283](https://github.com/etaubman/volts/pull/283), [#303](https://github.com/etaubman/volts/pull/303), [#304](https://github.com/etaubman/volts/pull/304), [#305](https://github.com/etaubman/volts/pull/305), [#306](https://github.com/etaubman/volts/pull/306) |
 | [Apache Kafka · both](https://volts.ethantaubman.com/#roadmap/a01) | Makes a compacted order topic queryable and exports committed changes to a distinct audit topic. | VOLTS Connect A01 | A01A–A01D | Planned | — |
 | [Aeron and SBE · both](https://volts.ethantaubman.com/#roadmap/a02) | Consumes a dedicated execution copy and publishes VOLTS-derived state on a separate analytics stream. | VOLTS Connect A02 | A02A–A02D | Planned | — |
 | [Apache Flink · both](https://volts.ethantaubman.com/#roadmap/a03) | Exposes VOLTS to Table/SQL and DataStream jobs. | VOLTS Connect A03 | A03A–A03D | Planned | — |
@@ -17311,11 +17458,11 @@ Desk Performance, VOLTS Connect and Enhancements 05–15 run as separate tracks.
 - SBE S00–S16 sit behind the codec_registry capability.
 - The Aeron and SBE adapter waits on F10 and on the SBE S-phases.
 
-- **Desk Performance**P00–P02 foundation · In progress
+- **Desk Performance**P00–P02 foundation · Shipped, behind flag
 - Track A · P03–P06 · In progress
-- Track B · P07–P09 · Planned
+- Track B · P07–P09 · Shipped, behind flag
 - Track C · P10–P13 · In progress
-- Track D · P14–P16 · Planned
+- Track D · P14–P16 · In progress
 - P17–P18 integrate · Planned
 - **VOLTS Connect**Platform F00–F13 · In progress
 - Kafka A01 · both · Planned
@@ -17332,9 +17479,9 @@ Desk Performance, VOLTS Connect and Enhancements 05–15 run as separate tracks.
 
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
-| P00 | Pin checkout and establish ground truth | — | In progress | [#272](https://github.com/etaubman/volts/pull/272) |
-| P01 | Freeze opt-in behavior and observability | P00 | In progress | [#272](https://github.com/etaubman/volts/pull/272) |
-| P02 | Build independent event, load and display oracles | P00 P01 | Planned | — |
+| P00 | Pin checkout and establish ground truth | — | Shipped, behind flag | [#277](https://github.com/etaubman/volts/pull/277) |
+| P01 | Freeze opt-in behavior and observability | P00 | Shipped, behind flag | [#277](https://github.com/etaubman/volts/pull/277) |
+| P02 | Build independent event, load and display oracles | P00 P01 | Shipped, behind flag | [#277](https://github.com/etaubman/volts/pull/277) |
 
 ## Desk Performance P17–P18[#](https://volts.ethantaubman.com/#roadmap/desk-integration)
 
@@ -17376,14 +17523,14 @@ Measured resultsNot yet measured
 
 StatusIn progress
 
-PRs[#296](https://github.com/etaubman/volts/pull/296)
+PRs[#296](https://github.com/etaubman/volts/pull/296), [#297](https://github.com/etaubman/volts/pull/297), [#298](https://github.com/etaubman/volts/pull/298), [#299](https://github.com/etaubman/volts/pull/299)
 
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
-| P03 | Separate publish preparation from ordered release | P01 P02 | In progress | [#296](https://github.com/etaubman/volts/pull/296) |
-| P04 | Stage already available input by topic | P03 | Planned | — |
-| P05 | Run independent owner lanes concurrently | P04 | Planned | — |
-| P06 | Qualify journaled writes and receipt boundaries | P05 | Planned | — |
+| P03 | Separate publish preparation from ordered release | P01 P02 | Shipped, behind flag | [#296](https://github.com/etaubman/volts/pull/296) |
+| P04 | Stage already available input by topic | P03 | Shipped, behind flag | [#297](https://github.com/etaubman/volts/pull/297) |
+| P05 | Run independent owner lanes concurrently | P04 | In progress | [#298](https://github.com/etaubman/volts/pull/298) |
+| P06 | Qualify journaled writes and receipt boundaries | P05 | In progress | [#299](https://github.com/etaubman/volts/pull/299) |
 
 ## Event-driven live subscriptions[#](https://volts.ethantaubman.com/#roadmap/desk-2)
 
@@ -17399,15 +17546,15 @@ Acceptance gates[9 acceptance cases](https://volts.ethantaubman.com/#roadmap/des
 
 Measured resultsNot yet measured
 
-StatusPlanned
+StatusShipped, behind flag
 
-PRs—
+PRs[#284](https://github.com/etaubman/volts/pull/284), [#290](https://github.com/etaubman/volts/pull/290), [#295](https://github.com/etaubman/volts/pull/295)
 
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
-| P07 | Publish a complete per-generation change signal | P01 P02 | Planned | — |
-| P08 | Drain exact DX streams without periodic polling | P07 | Planned | — |
-| P09 | Enforce fairness, cancellation and protected delivery | P08 | Planned | — |
+| P07 | Publish a complete per-generation change signal | P01 P02 | Shipped, behind flag | [#284](https://github.com/etaubman/volts/pull/284) |
+| P08 | Drain exact DX streams without periodic polling | P07 | Shipped, behind flag | [#290](https://github.com/etaubman/volts/pull/290) |
+| P09 | Enforce fairness, cancellation and protected delivery | P08 | Shipped, behind flag | [#295](https://github.com/etaubman/volts/pull/295) |
 
 ## Pre-serialization conflation with viewport batches[#](https://volts.ethantaubman.com/#roadmap/desk-3)
 
@@ -17425,13 +17572,13 @@ Measured resultsNot yet measured
 
 StatusIn progress
 
-PRs[#285](https://github.com/etaubman/volts/pull/285)
+PRs[#285](https://github.com/etaubman/volts/pull/285), [#287](https://github.com/etaubman/volts/pull/287), [#289](https://github.com/etaubman/volts/pull/289)
 
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
-| P10 | Ratify latest-state protocol and client compatibility | P01 P02 | In progress | [#285](https://github.com/etaubman/volts/pull/285) |
-| P11 | Conflate typed quote changes at a complete cut | P09 P10 | Planned | — |
-| P12 | Encode and deliver atomic viewport batches | P11 | Planned | — |
+| P10 | Ratify latest-state protocol and client compatibility | P01 P02 | Shipped, behind flag | [#285](https://github.com/etaubman/volts/pull/285) |
+| P11 | Conflate typed quote changes at a complete cut | P09 P10 | In progress | [#287](https://github.com/etaubman/volts/pull/287) |
+| P12 | Encode and deliver atomic viewport batches | P11 | In progress | [#289](https://github.com/etaubman/volts/pull/289) |
 | P13 | Validate timing, viewport edits and critical traffic | P12 | Planned | — |
 
 ## Shared live queries[#](https://volts.ethantaubman.com/#roadmap/desk-4)
@@ -17448,15 +17595,15 @@ Acceptance gates[10 acceptance cases](https://volts.ethantaubman.com/#roadmap/de
 
 Measured resultsNot yet measured
 
-StatusPlanned
+StatusIn progress
 
-PRs—
+PRs[#286](https://github.com/etaubman/volts/pull/286), [#292](https://github.com/etaubman/volts/pull/292), [#294](https://github.com/etaubman/volts/pull/294)
 
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
-| P14 | Define safe shared-plan identity and lifecycle | P08 | Planned | — |
-| P15 | Share the source cursor and ranked evaluator | P14 | Planned | — |
-| P16 | Switch exact subscribers and isolate slow members | P09 P15 | Planned | — |
+| P14 | Define safe shared-plan identity and lifecycle | P08 | Shipped, behind flag | [#286](https://github.com/etaubman/volts/pull/286) |
+| P15 | Share the source cursor and ranked evaluator | P14 | Shipped, behind flag | [#292](https://github.com/etaubman/volts/pull/292) |
+| P16 | Switch exact subscribers and isolate slow members | P09 P15 | In progress | [#294](https://github.com/etaubman/volts/pull/294) |
 
 ## SBE and pluggable codecs[#](https://volts.ethantaubman.com/#roadmap/e05)
 
@@ -17755,18 +17902,18 @@ Measured resultsNot yet measured
 
 StatusIn progress
 
-PRs—
+PRs[#279](https://github.com/etaubman/volts/pull/279), [#280](https://github.com/etaubman/volts/pull/280), [#282](https://github.com/etaubman/volts/pull/282), [#283](https://github.com/etaubman/volts/pull/283), [#303](https://github.com/etaubman/volts/pull/303), [#304](https://github.com/etaubman/volts/pull/304), [#305](https://github.com/etaubman/volts/pull/305), [#306](https://github.com/etaubman/volts/pull/306)
 
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
-| F00 | Pin the baseline and reconcile drift | — | In progress | — |
-| F01 | Workspace and versioned contracts | F00 | Planned | — |
-| F02 | Durable inbox and checkpoint store | F01 | Planned | — |
-| F03 | Strict VOLTS writer | F01 | Planned | — |
-| F04 | Lossless VOLTS reader and snapshot cuts | F01 | Planned | — |
-| F05 | Codec and schema pipeline | F01 | Planned | — |
-| F06 | Bounded runtime and ownership | F02 F03 F04 F05 | Planned | — |
-| F07 | Operations API, isolation and secure defaults | F06 | Planned | — |
+| F00 | Pin the baseline and reconcile drift | — | Shipped, behind flag | [#279](https://github.com/etaubman/volts/pull/279) |
+| F01 | Workspace and versioned contracts | F00 | Shipped, behind flag | [#280](https://github.com/etaubman/volts/pull/280) |
+| F02 | Durable inbox and checkpoint store | F01 | Shipped, behind flag | [#282](https://github.com/etaubman/volts/pull/282) |
+| F03 | Strict VOLTS writer | F01 | Shipped, behind flag | [#283](https://github.com/etaubman/volts/pull/283) |
+| F04 | Lossless VOLTS reader and snapshot cuts | F01 | Shipped, behind flag | [#303](https://github.com/etaubman/volts/pull/303) |
+| F05 | Codec and schema pipeline | F01 | Shipped, behind flag | [#304](https://github.com/etaubman/volts/pull/304) |
+| F06 | Bounded runtime and ownership | F02 F03 F04 F05 | Shipped, behind flag | [#305](https://github.com/etaubman/volts/pull/305) |
+| F07 | Operations API, isolation and secure defaults | F06 | In progress | [#306](https://github.com/etaubman/volts/pull/306) |
 | F08 | Reference bridge and release test harness | F07 | Planned | — |
 | F09 | Columnar data and bulk transfer | F08 | Planned | — |
 | F10 | External worker protocol and JVM kit | F08 | Planned | — |
@@ -18298,7 +18445,7 @@ ACK rust-… at 1 (APPLIED)
 UPSERT rust-… at 1 sensorId="rust-…" site="hall-a" status="ONLINE" value="0"
 ~~~
 
-[`examples/rust/first_reading.rs`](https://volts.ethantaubman.com/#examples/rust-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/rust/first_reading.rs)
+[`examples/rust/first_reading.rs`](https://volts.ethantaubman.com/#examples/rust-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/rust/first_reading.rs)
 
 ~~~rust
 //! Subscribe from the current head, then correlate a write with its live update.
@@ -18379,7 +18526,7 @@ sensor-a-… revision 7230 at offset 1 (APPLIED)
 sensor-a-… revision 7235 at offset 2 (APPLIED)
 ~~~
 
-[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/rust/publish.rs)
+[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/rust/publish.rs)
 
 ~~~rust
 //! Replace a reading at a stable key and compare the two publish receipts.
@@ -18432,7 +18579,7 @@ sensor-b sequence 2 reached offset 2
 sensor-c sequence 3 reached offset 3
 ~~~
 
-[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/rust/pipeline.rs)
+[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/rust/pipeline.rs)
 
 ~~~rust
 //! Submit a bounded group of writes and reconcile each result with its input.
@@ -18498,7 +18645,7 @@ Visible reading-…
 FILTER_EXIT reading-… remains on the topic
 ~~~
 
-[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/rust/filter_exit.rs)
+[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/rust/filter_exit.rs)
 
 ~~~rust
 //! Watch one online sensor enter a view, then leave when it goes offline.
@@ -18567,7 +18714,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Resumed after 1, recovered reading-… at 2
 ~~~
 
-[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/rust/replay.rs)
+[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/rust/replay.rs)
 
 ~~~rust
 //! Open a new session and recover a change published after a saved offset.
@@ -18637,7 +18784,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1
 ~~~
 
-[`examples/rust/query.rs`](https://volts.ethantaubman.com/#examples/rust-query) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/rust/query.rs)
+[`examples/rust/query.rs`](https://volts.ethantaubman.com/#examples/rust-query) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/rust/query.rs)
 
 ~~~rust
 //! Query sensors with a JSON plan on a negotiated Rust session.
@@ -18693,7 +18840,7 @@ Snapshot TS-… value 0
 Live TS-… value 25 ACK 2
 ~~~
 
-[`examples/typescript/readings.mts`](https://volts.ethantaubman.com/#examples/typescript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/typescript/readings.mts)
+[`examples/typescript/readings.mts`](https://volts.ethantaubman.com/#examples/typescript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/typescript/readings.mts)
 
 ~~~typescript
 import assert from "node:assert/strict";
@@ -18774,7 +18921,7 @@ sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED
 ~~~
 
-[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/typescript/publish.mts)
+[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/typescript/publish.mts)
 
 ~~~typescript
 // Replace a reading at a stable key and compare the two publish receipts.
@@ -18824,7 +18971,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Online sensors: sensor-a sensor-d
 ~~~
 
-[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/typescript/snapshot.mts)
+[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/typescript/snapshot.mts)
 
 ~~~typescript
 // Select the two online sensors from a batch of three.
@@ -18885,7 +19032,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 TS-… left the online set FILTER_EXIT
 ~~~
 
-[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/typescript/filter_exit.mts)
+[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/typescript/filter_exit.mts)
 
 ~~~typescript
 // Observe an offline sensor leaving the online set.
@@ -18950,7 +19097,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Resumed after 1 recovered TS-… at 2
 ~~~
 
-[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/typescript/replay.mts)
+[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/typescript/replay.mts)
 
 ~~~typescript
 // Open a new session and recover a change published after a saved offset.
@@ -19019,7 +19166,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1 cut 1
 ~~~
 
-[`examples/typescript/query.mts`](https://volts.ethantaubman.com/#examples/typescript-query) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/typescript/query.mts)
+[`examples/typescript/query.mts`](https://volts.ethantaubman.com/#examples/typescript-query) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/typescript/query.mts)
 
 ~~~typescript
 // Query sensors with the TypeScript fluent builder.
@@ -19061,7 +19208,7 @@ Snapshot PY-… 0
 Live PY-… value 25 ACK 2
 ~~~
 
-[`examples/python/readings.py`](https://volts.ethantaubman.com/#examples/python-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/python/readings.py)
+[`examples/python/readings.py`](https://volts.ethantaubman.com/#examples/python-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/python/readings.py)
 
 ~~~python
 """Observe a seeded reading in a snapshot and its next update in the live feed."""
@@ -19129,7 +19276,7 @@ sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED
 ~~~
 
-[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/python/publish.py)
+[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/python/publish.py)
 
 ~~~python
 """Replace a reading at a stable key and compare the two publish receipts."""
@@ -19179,7 +19326,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Online sensors: sensor-a sensor-d
 ~~~
 
-[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/python/snapshot.py)
+[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/python/snapshot.py)
 
 ~~~python
 """Select the two online sensors from a batch of three."""
@@ -19233,7 +19380,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 PY-… left the online set FILTER_EXIT
 ~~~
 
-[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/python/filter_exit.py)
+[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/python/filter_exit.py)
 
 ~~~python
 """Observe an offline sensor leaving the online set."""
@@ -19293,7 +19440,7 @@ Panel closed
 Audit received PY-… value 25
 ~~~
 
-[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/python/unsubscribe.py)
+[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/python/unsubscribe.py)
 
 ~~~python
 """Stop one subscription while another keeps receiving updates."""
@@ -19359,7 +19506,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1 cut 1
 ~~~
 
-[`examples/python/query.py`](https://volts.ethantaubman.com/#examples/python-query) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/python/query.py)
+[`examples/python/query.py`](https://volts.ethantaubman.com/#examples/python-query) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/python/query.py)
 
 ~~~python
 """Query sensors with a JSON plan on a negotiated Python session."""
@@ -19415,7 +19562,7 @@ Live C-… 2
 ACK 2
 ~~~
 
-[`examples/c/readings.c`](https://volts.ethantaubman.com/#examples/c-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/c/readings.c)
+[`examples/c/readings.c`](https://volts.ethantaubman.com/#examples/c-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/c/readings.c)
 
 ~~~c
 #include "volts.h"
@@ -19533,7 +19680,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Config C-… applied at 1
 ~~~
 
-[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/c/publish.c)
+[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/c/publish.c)
 
 ~~~c
 #include "volts.h"
@@ -19612,7 +19759,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"site"}
 ~~~
 
-[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/c/snapshot.c)
+[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/c/snapshot.c)
 
 ~~~c
 #include "volts.h"
@@ -19709,7 +19856,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"op":"REMOVE","sid":"online","epoch":1,"dseq":"4","p":0,"offset":"2","key":"C-…","reason":"FILTER_EXIT"}
 ~~~
 
-[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/c/filter-exit.c)
+[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/c/filter-exit.c)
 
 ~~~c
 #include "volts.h"
@@ -19811,7 +19958,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
 ~~~
 
-[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/c/replay.c)
+[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/c/replay.c)
 
 ~~~c
 #include "volts.h"
@@ -19914,7 +20061,7 @@ Live CPP-… 2
 ACK 2
 ~~~
 
-[`examples/cpp/readings.cpp`](https://volts.ethantaubman.com/#examples/cpp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/cpp/readings.cpp)
+[`examples/cpp/readings.cpp`](https://volts.ethantaubman.com/#examples/cpp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/cpp/readings.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20001,7 +20148,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Config CPP-… applied at 1
 ~~~
 
-[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/cpp/publish.cpp)
+[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/cpp/publish.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20059,7 +20206,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"site"}
 ~~~
 
-[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/cpp/snapshot.cpp)
+[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/cpp/snapshot.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20135,7 +20282,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"op":"REMOVE","sid":"online","epoch":1,"dseq":"4","p":0,"offset":"2","key":"CPP-…","reason":"FILTER_EXIT"}
 ~~~
 
-[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/cpp/filter-exit.cpp)
+[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/cpp/filter-exit.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20216,7 +20363,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
 ~~~
 
-[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/cpp/replay.cpp)
+[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/cpp/replay.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20297,7 +20444,7 @@ Snapshot JAVA-… online
 Live JAVA-… value 25 ACK 2
 ~~~
 
-[`examples/java/FirstReading.java`](https://volts.ethantaubman.com/#examples/java-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/java/FirstReading.java)
+[`examples/java/FirstReading.java`](https://volts.ethantaubman.com/#examples/java-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/java/FirstReading.java)
 
 ~~~java
 import java.net.URI;
@@ -20382,7 +20529,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 sensor-a-… revision 7120 -> 7125, ACK offsets 1 -> 2
 ~~~
 
-[`examples/java/PublishReading.java`](https://volts.ethantaubman.com/#examples/java-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/java/PublishReading.java)
+[`examples/java/PublishReading.java`](https://volts.ethantaubman.com/#examples/java-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/java/PublishReading.java)
 
 ~~~java
 import java.net.URI;
@@ -20429,7 +20576,7 @@ Online sensor …-1
 Online sensor …-3
 ~~~
 
-[`examples/java/SelectReadings.java`](https://volts.ethantaubman.com/#examples/java-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/java/SelectReadings.java)
+[`examples/java/SelectReadings.java`](https://volts.ethantaubman.com/#examples/java-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/java/SelectReadings.java)
 
 ~~~java
 import java.net.URI;
@@ -20493,7 +20640,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 JAVA-… went offline, removed from the online sensors view
 ~~~
 
-[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/java/FilterExit.java)
+[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/java/FilterExit.java)
 
 ~~~java
 import java.net.URI;
@@ -20553,7 +20700,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Panel stopped, audit received JAVA-…
 ~~~
 
-[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/java/Unsubscribe.java)
+[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/java/Unsubscribe.java)
 
 ~~~java
 import java.net.URI;
@@ -20613,7 +20760,7 @@ Snapshot CS-… online
 Live CS-… value 25 ACK 2
 ~~~
 
-[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/csharp/Program.cs)
+[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/csharp/Program.cs)
 
 ~~~csharp
 using Volts;
@@ -20685,7 +20832,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 sensor-a-… revision 7120 -> 7125, ACK offsets 1 -> 2
 ~~~
 
-[`examples/csharp/PublishReading.cs`](https://volts.ethantaubman.com/#examples/csharp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/csharp/PublishReading.cs)
+[`examples/csharp/PublishReading.cs`](https://volts.ethantaubman.com/#examples/csharp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/csharp/PublishReading.cs)
 
 ~~~csharp
 using Volts;
@@ -20724,7 +20871,7 @@ Online sensor …-1
 Online sensor …-3
 ~~~
 
-[`examples/csharp/SelectReadings.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/csharp/SelectReadings.cs)
+[`examples/csharp/SelectReadings.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/csharp/SelectReadings.cs)
 
 ~~~csharp
 using Volts;
@@ -20781,7 +20928,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 CS-… went offline, removed from the online sensors view
 ~~~
 
-[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/csharp/FilterExit.cs)
+[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/csharp/FilterExit.cs)
 
 ~~~csharp
 using Volts;
@@ -20835,7 +20982,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Panel stopped, audit received CS-…
 ~~~
 
-[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/csharp/Unsubscribe.cs)
+[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/csharp/Unsubscribe.cs)
 
 ~~~csharp
 using Volts;
@@ -20888,7 +21035,7 @@ Left the online set FILTER_EXIT
 Unsubscribed. The offline sensor remains on the topic.
 ~~~
 
-[`examples/javascript/first-reading.mjs`](https://volts.ethantaubman.com/#examples/javascript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/0d890a97783d5dc76f7cf7cc4decb2d34d8066ae/examples/javascript/first-reading.mjs)
+[`examples/javascript/first-reading.mjs`](https://volts.ethantaubman.com/#examples/javascript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/bed55bb3c028b20a024fb8aff80fe85509439343/examples/javascript/first-reading.mjs)
 
 ~~~javascript
 // Node.js 24+ with no packages. Use a disposable development broker.
