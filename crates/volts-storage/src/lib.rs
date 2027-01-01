@@ -23,6 +23,7 @@ pub mod format;
 pub mod gates;
 pub mod history;
 pub mod journal;
+pub mod native;
 pub mod observability;
 pub mod partition;
 pub mod producer;

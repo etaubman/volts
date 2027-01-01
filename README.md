@@ -30,6 +30,10 @@ UPSERT rust-… at 1 {"filled":"0",…}
 
 A read returns the row version and the topic position it observed. Use that position on a later lookup, page through a fixed cut, or track the top rows as orders change. The WebSocket session announces each supported operation family. [Implementation checklist](docs/dx-progress.md) · [Application guide](docs/developer-experience.md) · [Requests and limits](spec/dx/README.md) · [Live SDK test](scripts/test-dx.py)
 
+## Try fixed-layout messages
+
+The [standalone SBE and Protobuf pilot](docs/native-codecs.md) shares topic state with JSON readers and writers. Both binary codecs require explicit operator opt-in. See [qualification status](docs/native-qualification.md) before evaluating a deployment.
+
 ## Choose a client
 
 Each SDK has five [runnable examples](examples/README.md). Pick a language for setup and API details, or open a program to see the whole exchange. All seven clients use JSON over WebSocket. The [client capability matrix](docs/CLIENT_CAPABILITY_MATRIX.md) explains which languages ship a full multiplexed session versus decode-only or fixture harness tooling.

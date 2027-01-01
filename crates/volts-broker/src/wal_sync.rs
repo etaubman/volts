@@ -364,8 +364,10 @@ mod tests {
         let mut eng = new_engine("t");
         eng.attach_durable(DurableLane::open(dir.path(), "g", 4 * 1024).unwrap());
         let counters = Arc::new(Counters::default());
-        let entered = Arc::new(tokio::sync::Notify::new());
-        let started = entered.clone();
+        let claimed = Arc::new(tokio::sync::Notify::new());
+        let started = claimed.clone();
+        // Dropping the sender also releases spawn_blocking on test panic.
+        // A worker left waiting here would prevent runtime shutdown.
         let (release, gate) = std::sync::mpsc::channel::<()>();
         let gate = Mutex::new(gate);
         let flusher = WalSyncFlusher::with_runner(
@@ -374,8 +376,8 @@ mod tests {
             counters.clone(),
             Arc::new(move |_, job| {
                 started.notify_one();
-                // Dropping the sender also releases the worker on a test panic.
-                let _ = gate.lock().unwrap().recv();
+                let wait = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                assert_ne!(wait, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
                 job.run()
             }),
         );
@@ -383,11 +385,11 @@ mod tests {
         let lanes = [lane(&eng)];
         let stuck = flusher.tick(&lanes);
         assert_eq!(stuck.len(), 1);
-        // tick only schedules the claim. Wait for the blocking runner to own
-        // offset one before appends can trigger the inline backstop.
-        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        // tick only schedules the claim. Starting the burst earlier permits
+        // the backstop to sync inline before the worker owns the first job.
+        tokio::time::timeout(Duration::from_secs(5), claimed.notified())
             .await
-            .expect("first sync did not reach the runner");
+            .expect("worker failed to claim the first WAL sync");
         assert_eq!(stats(&eng).submitted_through, 1);
         let pad = "x".repeat(1_024);
         for i in 0..40 {

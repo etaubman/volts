@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
+    package="io.volts.example" id="71" version="0" semanticVersion="1.0.0"
+    byteOrder="littleEndian" headerType="messageHeader">
+  <types>
+    <composite name="messageHeader">
+      <type name="blockLength" primitiveType="uint16"/>
+      <type name="templateId" primitiveType="uint16"/>
+      <type name="schemaId" primitiveType="uint16"/>
+      <type name="version" primitiveType="uint16"/>
+    </composite>
+    <type name="SymbolCode" primitiveType="char" length="8" characterEncoding="US-ASCII"/>
+    <type name="PriceE6" primitiveType="int64"/>
+    <type name="TimeNs" primitiveType="int64"/>
+  </types>
+  <sbe:message name="Quote" id="1" blockLength="32">
+    <field name="symbol" id="1" type="SymbolCode" offset="0"/>
+    <field name="bid" id="2" type="PriceE6" offset="8"/>
+    <field name="ask" id="3" type="PriceE6" offset="16"/>
+    <field name="eventTime" id="4" type="TimeNs" offset="24"/>
+  </sbe:message>
+</sbe:messageSchema>

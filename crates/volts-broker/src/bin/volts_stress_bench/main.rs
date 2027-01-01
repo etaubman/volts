@@ -46,6 +46,8 @@ mod cases_ha;
 mod cases_stream;
 mod driver;
 mod env_info;
+#[cfg(feature = "native-codecs")]
+mod idle;
 mod latency;
 mod load;
 mod manifest;
@@ -291,6 +293,8 @@ struct Broker {
     ws_url: String,
     admin: String,
     spec: BrokerSpec,
+    #[cfg(feature = "native-codecs")]
+    idle: Option<idle::Sessions>,
 }
 
 // Ask the kernel for two distinct ports and hold both until just before
@@ -357,6 +361,8 @@ impl Broker {
             }
         }
         let ports = reserve_ports().expect("reserve broker loopback ports");
+        #[cfg(feature = "native-codecs")]
+        let (extra_args, idle) = idle::configure(extra_args, tls, data_dir.is_some());
         let spec = BrokerSpec {
             exe: exe.to_path_buf(),
             ws_port: ports[0].local_addr().expect("WebSocket address").port(),
@@ -374,8 +380,14 @@ impl Broker {
             ws_url: format!("{scheme}://127.0.0.1:{}/v1/ws", spec.ws_port),
             admin: format!("127.0.0.1:{}", spec.admin_port),
             spec,
+            #[cfg(feature = "native-codecs")]
+            idle: None,
         };
         b.spec.wait_ready(&mut b.child);
+        #[cfg(feature = "native-codecs")]
+        if let Some(config) = idle {
+            b.idle = Some(config.open(&b).expect("J2 authenticated idle bindings"));
+        }
         b
     }
 
@@ -931,6 +943,10 @@ fn save_bench_metrics(cli: &Cli, broker: &Broker, id: &str, topic: &str) {
         && t["committedOffset"].is_u64()
         && diag["topicOwnerWorkGrouping"].is_object()
         && (broker.spec.data_dir.is_none() || sync["syncedThrough"].is_u64());
+    #[cfg(feature = "native-codecs")]
+    if let Some(sessions) = &broker.idle {
+        sessions.verify(broker).expect("J2 idle session audit");
+    }
     let payload = json!({
         "case": id, "brokerPid": broker.pid(), "topic": topic, "complete": complete,
         "metrics": metrics, "topicStats": state, "slowClientDefault": stats["slowClientDefault"],
@@ -2263,6 +2279,8 @@ async fn run_replication_ack_modes(cli: &Cli, exe: &Path, total: u64) -> Value {
 #[tokio::main(flavor = "multi_thread")]
 async fn main() {
     let mut cli = Cli::parse();
+    #[cfg(feature = "native-codecs")]
+    idle::validate_case(&cli.scenarios);
     if cli.list {
         let cat = suite::catalog();
         for d in &cat {

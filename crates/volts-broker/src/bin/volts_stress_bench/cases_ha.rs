@@ -131,6 +131,11 @@ pub(crate) async fn bookmarks(ctx: &Ctx) -> GroupOutput {
         let mut broker = Broker::spawn(
             &ctx.exe,
             &ctx.cli.memory_profile,
+            // J2 selects only the retained memory suffix. Never attach R2
+            // storage to a broker with active native layouts.
+            #[cfg(feature = "native-codecs")]
+            (!crate::idle::enabled()).then(|| bench_tmp_dir("replay")),
+            #[cfg(not(feature = "native-codecs"))]
             Some(bench_tmp_dir("replay")),
             vec![(
                 "VOLTS_VOLATILE_RETENTION_ENTRIES".into(),

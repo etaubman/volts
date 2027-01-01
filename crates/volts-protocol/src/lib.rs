@@ -25,7 +25,9 @@
 mod binary;
 mod limits;
 mod message;
+pub mod native;
 mod profiles;
+pub mod sbe_fixed;
 pub mod scan;
 pub mod wave9;
 
@@ -33,9 +35,9 @@ pub mod wave9;
 mod wave8_fuzz;
 
 pub use binary::{
-    decode_frame as decode_binary_frame, encode_frame as encode_binary_frame, golden_welcome_frame,
-    BinaryError, CommandCode, DecodeOutcome, ExtensionField, FrameHeader, BINARY_SUBPROTOCOL,
-    HEADER_LEN,
+    decode_bounded as decode_binary_frame_bounded, decode_frame as decode_binary_frame,
+    encode_frame as encode_binary_frame, golden_welcome_frame, BinaryError, CommandCode,
+    DecodeOutcome, ExtensionField, FrameHeader, BINARY_SUBPROTOCOL, HEADER_LEN,
 };
 pub use limits::{Limits, ProtocolLimits, DEFAULT_LIMITS};
 pub use message::{

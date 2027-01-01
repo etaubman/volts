@@ -1,0 +1,76 @@
+{
+  "description": "Fresh empty memory generation, one exact unfiltered reader already live. Each row merges overrides into the same complete fixture before encoding, except delete. All fresh requests use sequential new rid strings. Only step 1 and its retries carry producer identity.",
+  "events": [
+    {
+      "step": 1,
+      "op": "replace",
+      "producer": "p",
+      "seq": "1",
+      "overrides": {},
+      "result": "APPLIED",
+      "head": 1,
+      "emit": "upsert@1"
+    },
+    {
+      "step": 2,
+      "op": "replace",
+      "producer": "p",
+      "seq": "1",
+      "overrides": {},
+      "result": "duplicate at 1",
+      "head": 1,
+      "emit": null
+    },
+    {
+      "step": 3,
+      "op": "replace",
+      "producer": "p",
+      "seq": "1",
+      "overrides": {
+        "bid": "100.240000"
+      },
+      "result": "SEQUENCE_CONFLICT",
+      "head": 1,
+      "emit": null
+    },
+    {
+      "step": 4,
+      "op": "replace",
+      "expectedVersion": "9",
+      "overrides": {
+        "bid": "100.240000"
+      },
+      "result": "REJECTED",
+      "head": 1,
+      "emit": null
+    },
+    {
+      "step": 5,
+      "op": "replace",
+      "expectedVersion": "1",
+      "overrides": {
+        "bid": "100.240000"
+      },
+      "result": "APPLIED",
+      "head": 2,
+      "emit": "upsert@2"
+    },
+    {
+      "step": 6,
+      "op": "delete",
+      "key": "AAPL",
+      "expectedVersion": "2",
+      "result": "APPLIED",
+      "head": 3,
+      "emit": "remove@3"
+    },
+    {
+      "step": 7,
+      "op": "replace",
+      "overrides": {},
+      "result": "APPLIED",
+      "head": 4,
+      "emit": "upsert@4"
+    }
+  ]
+}

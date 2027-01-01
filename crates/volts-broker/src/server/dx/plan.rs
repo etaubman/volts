@@ -18,7 +18,7 @@ pub(super) struct Plan {
 #[serde(deny_unknown_fields)]
 pub(super) struct Sort {
     pub field: String,
-    dir: String,
+    pub(super) dir: String,
     nulls: Option<String>,
     #[serde(skip)]
     exact: bool,

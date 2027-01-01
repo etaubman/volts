@@ -2,7 +2,7 @@
 
 See [wire examples](wire-examples.md) for complete messages and [live SDK examples](../examples/README.md) for programs you can run.
 
-Frozen v1 schemas live under [`spec/v1/`](../spec/v1/). Subprotocol strings intentionally retain the historical `flux.*` prefix per [ADR 0001](decisions/0001-project-naming-volts.md) and requirements §6.
+Frozen v1 schemas live under [`spec/v1/`](../spec/v1/). Frozen subprotocol strings intentionally retain the historical `flux.*` prefix per [ADR 0001](decisions/0001-project-naming-volts.md) and requirements §6.
 
 ## Transports
 
@@ -10,8 +10,10 @@ Frozen v1 schemas live under [`spec/v1/`](../spec/v1/). Subprotocol strings inte
 |---|---|---|
 | JSON WebSocket | `flux.json.v1` | `/v1/ws` on broker WS listener (default `127.0.0.1:9000`) |
 | Binary codec | `flux.bin.v1` | 40-byte big-endian header, extension block and payload. The live examples use JSON. |
+| Fixed SBE WebSocket | `volts.sbe.v1` | Same `/v1/ws` path, experimental [fixed SBE controls and metadata](../spec/sbe/v1/fixed.md) |
+| Experimental native WebSocket | `flux.sbe.v1`, `flux.protobuf.v1` | Same `/v1/ws` path, explicit broker opt-in and [verified profile and schema binding](../spec/sbe/v1/README.md) |
 
-Use the JSON WebSocket endpoint for live sessions. See the [conformance notes](../spec/v1/wire-conformance.md) for codec fixtures.
+JSON remains the default live profile. See the [conformance notes](../spec/v1/wire-conformance.md) for codec fixtures.
 
 ## JSON session lifecycle
 
