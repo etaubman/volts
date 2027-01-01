@@ -5,7 +5,7 @@ rank,phase,title,requires,guide,status
 4,F03,Strict VOLTS writer,F01,phases/F03.md,PASSED
 5,F04,Lossless VOLTS reader and snapshot cuts,F01,phases/F04.md,PASSED
 6,F05,Codec and schema pipeline,F01,phases/F05.md,PASSED
-7,F06,Bounded runtime and ownership,F02 F03 F04 F05,phases/F06.md,TODO
+7,F06,Bounded runtime and ownership,F02 F03 F04 F05,phases/F06.md,PASSED
 8,F07,"Operations API, isolation and secure defaults",F06,phases/F07.md,TODO
 9,F08,Reference bridge and release test harness,F07,phases/F08.md,TODO
 10,F09,Columnar data and bulk transfer,F08,phases/F09.md,TODO

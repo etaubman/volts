@@ -8,3 +8,9 @@ publish = false
 
 [dependencies]
 connect-contract = { workspace = true }
+connect-store = { workspace = true }
+connect-codecs = { path = "../codecs" }
+connect-volts-io = { path = "../volts-io" }
+thiserror = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
