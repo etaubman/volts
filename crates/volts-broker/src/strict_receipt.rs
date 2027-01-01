@@ -230,6 +230,11 @@ pub(crate) fn record_strict_demand_for_run(
 }
 
 #[cfg(test)]
+pub(crate) fn observed_demand() -> u64 {
+    tests::DEMAND_COUNT.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ack::{Ack, AckLevel};
