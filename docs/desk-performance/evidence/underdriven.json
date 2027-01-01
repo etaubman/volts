@@ -1,0 +1,22 @@
+{
+  "id": "P00-AC2",
+  "requestedProtectedPerSec": 20000,
+  "seconds": 5,
+  "fillsAck": 100000,
+  "fillsIngress": 4963,
+  "expectedAcks": 100000,
+  "everyTransmittedAckPresent": true,
+  "rateGateFailed": true,
+  "deskResult": "failed",
+  "failures": [
+    "TimeoutError: ",
+    "quotes rate or receipt gate",
+    "fills rate or receipt gate",
+    "incomplete recovery or final image",
+    "access and freshness state transitions",
+    "incomplete viewport or filter burst",
+    "display freshness"
+  ],
+  "pass": true,
+  "note": "A trial fails the requested-rate gate even if every transmitted event arrived."
+}

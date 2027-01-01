@@ -1,0 +1,24 @@
+{
+  "id": "P00-AC3",
+  "t1": {
+    "script": "scripts/dx_desk_load.py",
+    "usersChoices": [
+      50,
+      100,
+      250,
+      500,
+      750
+    ],
+    "authenticated": true,
+    "books": 40,
+    "note": "T1 opens one authenticated TCP/WebSocket session per simulated user plus publisher sockets."
+  },
+  "t6": {
+    "source": "crates/volts-broker/src/bin/volts_stress_bench/trading_floor.rs",
+    "clamp": true,
+    "usersPerMesh": 10,
+    "note": "T6 clamps the trading-floor mesh to 25-40 users with ten per mesh. It is not a 500-socket substitute."
+  },
+  "browserMeasurements": "missing",
+  "pass": true
+}

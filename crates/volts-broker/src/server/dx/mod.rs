@@ -103,6 +103,7 @@ pub(super) struct Extensions {
     read: bool,
     query: bool,
     history: bool,
+    pub(super) desk: crate::desk_performance::DeskNegotiation,
     pub(super) jobs: tokio::task::JoinSet<Completed>,
     active: HashMap<String, tokio::task::AbortHandle>,
     pages: HashMap<String, Page>,

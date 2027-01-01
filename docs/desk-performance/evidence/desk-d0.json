@@ -1,0 +1,43 @@
+{
+  "utc": "2026-12-31T23:03:25.239442+00:00",
+  "brokerSha256": "eb83a4d7060de843ccc3b8f4a7d79b3ab12209d4ab159419c5bdea2661e1b727",
+  "configuration": {
+    "users": 500,
+    "seconds": 30,
+    "drivers": 10,
+    "seed": 5031,
+    "protected": 20000,
+    "market": 50000,
+    "max_mib": 3072,
+    "binary": "/tmp/p00-main-rel/release/volts-broker"
+  },
+  "socketsReady": 500,
+  "verifiedAtDrain": 0,
+  "mixedCounts": {
+    "rxBytes": 8886667,
+    "txBytes": 112673135,
+    "initialized": 500,
+    "fillsSent": 59376,
+    "quotesSent": 54831,
+    "quotesAck": 50736,
+    "fillsAck": 55281,
+    "fillsBackpressure": 16765,
+    "quotesBackpressure": 16175
+  },
+  "peakBrokerKiB": 869656,
+  "expectedCritical": 742208,
+  "observedCritical": 0,
+  "status": "incomplete",
+  "display": {},
+  "sampledCritical": {},
+  "failures": [
+    "TimeoutError: ",
+    "quotes rate or receipt gate",
+    "fills rate or receipt gate",
+    "incomplete recovery or final image",
+    "access and freshness state transitions",
+    "incomplete viewport or filter burst",
+    "display freshness"
+  ],
+  "result": "failed"
+}

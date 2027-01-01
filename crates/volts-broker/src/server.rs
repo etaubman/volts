@@ -131,6 +131,7 @@ pub struct AppState {
     pub(crate) stage_trace: Arc<StageTraceHub>,
     pub exact_history: bool,
     pub transactions: bool,
+    pub desk_performance: crate::desk_performance::DeskPerformanceConfig,
     pub(crate) queues: Arc<crate::named_queues::Catalog>,
     read_fields: Arc<crate::read_fields::Restrictions>,
     pub(crate) request_router: Arc<dx::rpc::Router>,
@@ -155,6 +156,8 @@ pub enum BrokerInitError {
     Manifest(String),
     #[error("failed to load TLS certificate: {0}")]
     Tls(String),
+    #[error("invalid Desk Performance switches: {0}")]
+    DeskPerformance(String),
 }
 
 /// Owner of the topic registry, background services and shutdown signal.
@@ -214,6 +217,10 @@ impl BrokerRuntime {
     ) -> Result<Self, BrokerInitError> {
         let mut config = config;
         config.canonicalize_deprecated_topics();
+        config
+            .desk_performance
+            .validate()
+            .map_err(BrokerInitError::DeskPerformance)?;
         if (config.transactions || !config.work_queues.is_empty())
             && (config.data_dir.is_none()
                 || config.cluster.is_some()
@@ -496,6 +503,7 @@ impl BrokerRuntime {
             limits: ProtocolLimits::default(),
             exact_history: self.config.exact_history,
             transactions: self.config.transactions,
+            desk_performance: self.config.desk_performance.clone(),
             queues: self.queues.clone(),
             read_fields: self.read_fields.clone(),
             generation: self.config.generation.clone(),
@@ -1112,6 +1120,8 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
             state.counters.direct_single_reader.snapshot(),
         )
         .unwrap_or(json!({})),
+        "deskPerformance": state.desk_performance.diagnostics(),
+        "deskTrace": crate::desk_performance::snapshot(),
     }))
 }
 
@@ -4229,6 +4239,16 @@ impl Session {
         self.turn.ops += 1;
         let frame_bytes = text.len();
         self.turn.bytes += frame_bytes;
+        if self.active && (text.contains("independentTopics") || text.contains("\"delivery\"")) {
+            if let Ok(raw) = serde_json::from_str::<Value>(text.as_str()) {
+                if let Some(err) = crate::desk_performance::reject_new_mode(&raw, &self.dx.desk) {
+                    self.flush_publish_barrier().await;
+                    self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                    self.feed_value(&err).await;
+                    return Flow::Continue;
+                }
+            }
+        }
         let value =
             match crate::ws_inbound::decode_inbound_message(&self.state.limits, text.as_str()) {
                 Ok(Decoded::Value(v)) => v,
@@ -4292,6 +4312,12 @@ impl Session {
                     }
                     let trace_ord = self.trace_publish_ord;
                     self.trace_publish_ord = trace_ord.wrapping_add(1);
+                    crate::desk_performance::sample_publish(
+                        self.trace_conn_id,
+                        trace_ord,
+                        "admit",
+                        true,
+                    );
                     let trace_token = crate::stage_trace::try_begin_publish(
                         &self.state.stage_trace,
                         self.trace_conn_id,
@@ -4381,6 +4407,14 @@ impl Session {
             .and_then(|v| v.as_str())
             .unwrap_or("0")
             .to_string();
+        if self.active {
+            if let Some(err) = crate::desk_performance::reject_new_mode(&value, &self.dx.desk) {
+                self.flush_publish_barrier().await;
+                self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                self.feed_value(&err).await;
+                return Flow::Continue;
+            }
+        }
         let cmd = match parse_command_owned(value) {
             Ok(c) => c,
             Err(_) => {
@@ -4488,6 +4522,11 @@ impl Session {
                     self.state.transactions,
                     !self.state.queues.is_empty(),
                 );
+                if let Some(versions) = welcome.get_mut("extensions") {
+                    self.dx
+                        .desk
+                        .offer(&capabilities, versions, &self.state.desk_performance, true);
+                }
                 if self.dx.rpc_enabled {
                     self.dx.rpc.init(
                         self.state.request_router.clone(),
@@ -4558,6 +4597,12 @@ impl Session {
                 };
                 let trace_ord = self.trace_publish_ord;
                 self.trace_publish_ord = trace_ord.wrapping_add(1);
+                crate::desk_performance::sample_publish(
+                    self.trace_conn_id,
+                    trace_ord,
+                    "admit",
+                    true,
+                );
                 let trace_token = crate::stage_trace::try_begin_publish(
                     &self.state.stage_trace,
                     self.trace_conn_id,
@@ -4858,6 +4903,12 @@ impl Session {
                         };
                     let trace_ord = self.trace_publish_ord;
                     self.trace_publish_ord = trace_ord.wrapping_add(1);
+                    crate::desk_performance::sample_publish(
+                        self.trace_conn_id,
+                        trace_ord,
+                        "admit",
+                        true,
+                    );
                     let trace_token = crate::stage_trace::try_begin_publish(
                         &self.state.stage_trace,
                         self.trace_conn_id,

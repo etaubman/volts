@@ -1,0 +1,93 @@
+{
+  "manifest": {
+    "version": 1,
+    "seed": 5031,
+    "scenarios": [
+      "steady",
+      "bounded-stall",
+      "persistent-overload",
+      "reconnect"
+    ],
+    "originalClient": "scripts/dx_desk_load.py",
+    "thresholdsApplied": false
+  },
+  "negatives": {
+    "duplicateRejected": true,
+    "rankRejected": true,
+    "validAccepted": true
+  },
+  "reports": {
+    "steady": {
+      "scenario": "steady",
+      "seed": 5031,
+      "events": 12,
+      "cut": 12,
+      "changedOnlySamples": 11,
+      "allSamples": 12,
+      "allSampleMaxAgeMs": 0,
+      "changedOnlyMaxAgeMs": 5,
+      "stalled": false,
+      "fullDeliveryClaim": true,
+      "rateFailed": false,
+      "reconnect": false,
+      "originalClient": "scripts/dx_desk_load.py",
+      "class": "ok"
+    },
+    "bounded-stall": {
+      "scenario": "bounded-stall",
+      "seed": 5031,
+      "events": 12,
+      "cut": 12,
+      "changedOnlySamples": 3,
+      "allSamples": 12,
+      "allSampleMaxAgeMs": 80,
+      "changedOnlyMaxAgeMs": 5,
+      "stalled": true,
+      "fullDeliveryClaim": false,
+      "rateFailed": false,
+      "reconnect": false,
+      "originalClient": "scripts/dx_desk_load.py",
+      "class": "bounded-lag"
+    },
+    "persistent-overload": {
+      "scenario": "persistent-overload",
+      "seed": 5031,
+      "events": 12,
+      "cut": 12,
+      "changedOnlySamples": 11,
+      "allSamples": 12,
+      "allSampleMaxAgeMs": 0,
+      "changedOnlyMaxAgeMs": 5,
+      "stalled": true,
+      "fullDeliveryClaim": false,
+      "rateFailed": true,
+      "reconnect": false,
+      "originalClient": "scripts/dx_desk_load.py",
+      "class": "under-driven"
+    },
+    "reconnect": {
+      "scenario": "reconnect",
+      "seed": 5031,
+      "events": 12,
+      "cut": 12,
+      "changedOnlySamples": 11,
+      "allSamples": 12,
+      "allSampleMaxAgeMs": 0,
+      "changedOnlyMaxAgeMs": 5,
+      "stalled": false,
+      "fullDeliveryClaim": false,
+      "rateFailed": false,
+      "reconnect": true,
+      "originalClient": "scripts/dx_desk_load.py",
+      "class": "ok"
+    }
+  },
+  "sink": {
+    "events": 2000,
+    "accepted": 2000,
+    "creditStalls": 0,
+    "sendLagMs": 0
+  },
+  "frozenSha256": "b7f12390e3f1333806f41d357574a48d6dd2a00b09708ee7db7dd011290ec625",
+  "replayEvents": 12
+}

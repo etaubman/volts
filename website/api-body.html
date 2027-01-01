@@ -1,6 +1,6 @@
 <p class="lead">Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and one example.</p>
 <p>Maintainer generation commands are in <a href="#about">About this guide</a> and <code>docs/website.md</code>.</p>
-<p id="api-coverage"><strong>531</strong> public items documented. Evidence: <strong>0</strong> live, <strong>86</strong> compiled, <strong>202</strong> parsed, <strong>4</strong> symbol-only, <strong>239</strong> linked, <strong>0</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
+<p id="api-coverage"><strong>536</strong> public items documented. Evidence: <strong>0</strong> live, <strong>86</strong> compiled, <strong>207</strong> parsed, <strong>4</strong> symbol-only, <strong>239</strong> linked, <strong>0</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
 <p>The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See <code>website/data/wire-registry.json</code>.</p>
 <h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
 <p>Counts come from <code>website/data/api-inventory.json</code> and <code>website/data/api-examples.json</code>.</p>
@@ -19,9 +19,9 @@
 <tr><td><a href="#wire">Negotiated capabilities</a></td><td>18</td><td>0</td><td>18</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#http">HTTP endpoints</a></td><td>38</td><td>0</td><td>38</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#binary">Binary frames</a></td><td>5</td><td>0</td><td>0</td><td>5</td><td>0</td></tr>
-<tr><td><a href="#configuration">CLI and configuration</a></td><td>33</td><td>0</td><td>33</td><td>0</td><td>0</td></tr>
+<tr><td><a href="#configuration">CLI and configuration</a></td><td>38</td><td>0</td><td>38</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#errors">Error codes</a></td><td>24</td><td>0</td><td>24</td><td>0</td><td>0</td></tr>
-<tr><th>Total</th><th>531</th><th>86</th><th>202</th><th>239</th><th>4</th></tr>
+<tr><th>Total</th><th>536</th><th>86</th><th>207</th><th>239</th><th>4</th></tr>
 </tbody></table></div><h2 id="api-cli-flag">Broker CLI flags<a aria-label="Link to Broker CLI flags" class="anchor" href="#api/api-cli-flag">#</a></h2><article class="api-item" id="api-cli-ws_bind" data-api-id="cli.ws_bind">
 <p class="api-name"><code>--ws-bind</code></p>
 <p><strong>Signature.</strong> <code>--ws-bind &lt;value&gt;  default 127.0.0.1:9000</code></p>
@@ -202,6 +202,51 @@
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
 <p><strong>Evidence.</strong> parsed</p>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --transactions --data-dir ./volts-data</code></pre></div>
+</article><article class="api-item" id="api-cli-multi_topic_publish" data-api-id="cli.multi_topic_publish">
+<p class="api-name"><code>--multi-topic-publish</code></p>
+<p><strong>Signature.</strong> <code>--multi-topic-publish</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--multi-topic-publish</code></td><td>Boolean switch; do not append a value</td></tr><tr><td>docs</td><td><code>—</code></td><td>Reserve independent-topic publish. Off by default. Does not advertise the capability until the mode works.</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
+<p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
+<p><strong>Evidence.</strong> parsed</p>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --multi-topic-publish</code></pre></div>
+</article><article class="api-item" id="api-cli-dx_commit_wake" data-api-id="cli.dx_commit_wake">
+<p class="api-name"><code>--dx-commit-wake</code></p>
+<p><strong>Signature.</strong> <code>--dx-commit-wake</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--dx-commit-wake</code></td><td>Boolean switch; do not append a value</td></tr><tr><td>docs</td><td><code>—</code></td><td>Reserve event-driven DX wakeups. Off by default. Does not change the 20 ms poll until the mode works.</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
+<p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
+<p><strong>Evidence.</strong> parsed</p>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake</code></pre></div>
+</article><article class="api-item" id="api-cli-dx_view_batches" data-api-id="cli.dx_view_batches">
+<p class="api-name"><code>--dx-view-batches</code></p>
+<p><strong>Signature.</strong> <code>--dx-view-batches</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--dx-view-batches</code></td><td>Boolean switch; do not append a value</td></tr><tr><td>docs</td><td><code>—</code></td><td>Reserve latest-state viewport batches. Requires --dx-commit-wake. Off by default. Does not advertise the capability until the mode works.</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
+<p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
+<p><strong>Evidence.</strong> parsed</p>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-view-batches</code></pre></div>
+</article><article class="api-item" id="api-cli-dx_share_plans" data-api-id="cli.dx_share_plans">
+<p class="api-name"><code>--dx-share-plans</code></p>
+<p><strong>Signature.</strong> <code>--dx-share-plans</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--dx-share-plans</code></td><td>Boolean switch; do not append a value</td></tr><tr><td>docs</td><td><code>—</code></td><td>Reserve shared live query plans. Requires --dx-commit-wake. Off by default. Does not advertise sharing until the mode works.</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
+<p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
+<p><strong>Evidence.</strong> parsed</p>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-share-plans</code></pre></div>
+</article><article class="api-item" id="api-cli-dx_plan_shadow" data-api-id="cli.dx_plan_shadow">
+<p class="api-name"><code>--dx-plan-shadow</code></p>
+<p><strong>Signature.</strong> <code>--dx-plan-shadow</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--dx-plan-shadow</code></td><td>Boolean switch; do not append a value</td></tr><tr><td>docs</td><td><code>—</code></td><td>Compare shared plans without serving shared output. Requires --dx-share-plans. Off by default.</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
+<p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
+<p><strong>Evidence.</strong> parsed</p>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-share-plans --dx-plan-shadow</code></pre></div>
 </article><article class="api-item" id="api-cli-work_queues" data-api-id="cli.work_queues">
 <p class="api-name"><code>--work-queues</code></p>
 <p><strong>Signature.</strong> <code>--work-queues &lt;value&gt;</code></p>
