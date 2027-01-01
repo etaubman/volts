@@ -2970,7 +2970,7 @@ Public items extracted from source. Each entry lists owner, signature, parameter
 
 Maintainer generation commands are in [About this guide](https://volts.ethantaubman.com/#about) and `docs/website.md`.
 
-**548** public items documented. Evidence: **0** live, **86** compiled, **207** parsed, **4** symbol-only, **251** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
+**561** public items documented. Evidence: **0** live, **86** compiled, **215** parsed, **4** symbol-only, **256** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
 
 The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See `website/data/wire-registry.json`.
 
@@ -2981,7 +2981,7 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | Surface | Items documented | Compiled or live | Parsed | Linked usage | Other evidence |
 | --- | --- | --- | --- | --- | --- |
 | [Rust SDK](https://volts.ethantaubman.com/#examples/rust-readings) | 43 | 43 | 0 | 0 | 0 |
-| [TypeScript SDK](https://volts.ethantaubman.com/#typescript) | 179 | 11 | 0 | 168 | 0 |
+| [TypeScript SDK](https://volts.ethantaubman.com/#typescript) | 184 | 11 | 0 | 173 | 0 |
 | [Python SDK](https://volts.ethantaubman.com/#examples/python-readings) | 34 | 6 | 0 | 28 | 0 |
 | [C SDK](https://volts.ethantaubman.com/#examples/c-readings) | 9 | 3 | 0 | 6 | 0 |
 | [C++ SDK](https://volts.ethantaubman.com/#examples/cpp-readings) | 11 | 0 | 0 | 11 | 0 |
@@ -2994,9 +2994,9 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | [Negotiated capabilities](https://volts.ethantaubman.com/#wire) | 18 | 0 | 18 | 0 | 0 |
 | [HTTP endpoints](https://volts.ethantaubman.com/#http) | 38 | 0 | 38 | 0 | 0 |
 | [Binary frames](https://volts.ethantaubman.com/#binary) | 5 | 0 | 0 | 5 | 0 |
-| [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 38 | 0 | 38 | 0 | 0 |
+| [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 46 | 0 | 46 | 0 | 0 |
 | [Error codes](https://volts.ethantaubman.com/#errors) | 24 | 0 | 24 | 0 | 0 |
-| Total | 548 | 86 | 207 | 251 | 4 |
+| Total | 561 | 86 | 215 | 256 | 4 |
 
 ## Broker CLI flags[#](https://volts.ethantaubman.com/#api/api-cli-flag)
 
@@ -3610,6 +3610,190 @@ Example
 
 ```
 cargo run --locked -p volts-broker --bin volts-broker -- --topic-manifest ./topic.json
+```
+
+`--codec-registry`
+
+**Signature.** `--codec-registry`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--codec-registry` | Boolean switch; do not append a value |
+| docs | `—` | Enable native WebSocket profiles for operator-bound topics. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --codec-registry --topic-manifest spec/sbe/v1/quote.yaml --codec-layout spec/sbe/v1/quote.layout.json
+```
+
+`--codec-layout`
+
+**Signature.** `--codec-layout `
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--codec-layout` | Requires a value |
+| docs | `—` | Versioned layout JSON sidecar for a matching --topic-manifest. Repeat per topic. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --codec-registry --topic-manifest spec/sbe/v1/quote.yaml --codec-layout spec/sbe/v1/quote.layout.json
+```
+
+`--enable-protobuf`
+
+**Signature.** `--enable-protobuf`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--enable-protobuf` | Boolean switch; do not append a value |
+| docs | `—` | Also accept the experimental Protobuf profile on layouts declaring it. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --codec-registry --topic-manifest spec/sbe/v1/quote.yaml --codec-layout spec/sbe/v1/quote.layout.json --enable-protobuf
+```
+
+`--native-data-dir`
+
+**Signature.** `--native-data-dir `
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--native-data-dir` | Requires a value |
+| docs | `—` | Dedicated journaled native root. Never point an R2 writer at it. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --codec-registry --topic-manifest spec/sbe/v1/quote-durable.yaml --codec-layout spec/sbe/v1/quote-durable.layout.json --native-data-dir ./volts-native --create-native-root
+```
+
+`--create-native-root`
+
+**Signature.** `--create-native-root`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--create-native-root` | Boolean switch; do not append a value |
+| docs | `—` | Activate a new, empty native data root. Omit this on restart. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --codec-registry --topic-manifest spec/sbe/v1/quote-durable.yaml --codec-layout spec/sbe/v1/quote-durable.layout.json --native-data-dir ./volts-native --create-native-root
+```
+
+`--native-mixed`
+
+**Signature.** `--native-mixed`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--native-mixed` | Boolean switch; do not append a value |
+| docs | `—` | Allow authorized JSON business access to mapped native topics. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --codec-registry --topic-manifest spec/sbe/v1/quote.yaml --codec-layout spec/sbe/v1/quote.layout.json --native-mixed
+```
+
+`--native-no-bind`
+
+**Signature.** `--native-no-bind`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--native-no-bind` | Boolean switch; do not append a value |
+| docs | `—` | Suppress native WebSocket negotiation on a recovery reader. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --codec-registry --topic-manifest spec/sbe/v1/quote-durable.yaml --codec-layout spec/sbe/v1/quote-durable.layout.json --native-data-dir ./volts-native --native-read-only --native-no-bind
+```
+
+`--native-read-only`
+
+**Signature.** `--native-read-only`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--native-read-only` | Boolean switch; do not append a value |
+| docs | `—` | Recover existing native state and refuse all native writes. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --codec-registry --topic-manifest spec/sbe/v1/quote-durable.yaml --codec-layout spec/sbe/v1/quote-durable.layout.json --native-data-dir ./volts-native --native-read-only
 ```
 
 `--tls-cert`
@@ -8738,6 +8922,96 @@ sql(sensors, "SELECT status FROM sensors WHERE status = 'ONLINE'", ["status"])
 | Parameter | Name | Notes |
 | --- | --- | --- |
 | name | `decodeGoldenWelcomePayload` | decodeGoldenWelcomePayload(payload: Uint8Array): Record |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[TypeScript reading program: examples/typescript/readings.mts](https://volts.ethantaubman.com/#examples/typescript-readings)
+
+`FixedQuote`
+
+**Signature.** `interface FixedQuote`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `FixedQuote` | interface FixedQuote |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[TypeScript reading program: examples/typescript/readings.mts](https://volts.ethantaubman.com/#examples/typescript-readings)
+
+`decodeSbeQuote`
+
+**Signature.** `decodeSbeQuote(bytes: Uint8Array): FixedQuote`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `decodeSbeQuote` | decodeSbeQuote(bytes: Uint8Array): FixedQuote |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[TypeScript reading program: examples/typescript/readings.mts](https://volts.ethantaubman.com/#examples/typescript-readings)
+
+`decodeProtobufQuote`
+
+**Signature.** `decodeProtobufQuote(bytes: Uint8Array): FixedQuote`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `decodeProtobufQuote` | decodeProtobufQuote(bytes: Uint8Array): FixedQuote |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[TypeScript reading program: examples/typescript/readings.mts](https://volts.ethantaubman.com/#examples/typescript-readings)
+
+`quoteJson`
+
+**Signature.** `quoteJson(value: FixedQuote)`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `quoteJson` | quoteJson(value: FixedQuote) |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[TypeScript reading program: examples/typescript/readings.mts](https://volts.ethantaubman.com/#examples/typescript-readings)
+
+`decodeBidAskQuote`
+
+**Signature.** `decodeBidAskQuote(bytes: Uint8Array)`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `decodeBidAskQuote` | decodeBidAskQuote(bytes: Uint8Array) |
 
 **Returns.** See the language client. Failures surface as that client's error type.
 
