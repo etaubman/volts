@@ -1,6 +1,6 @@
 # P00 baseline
 
-Ground truth for Desk Performance on this checkout. No broker behavior changed. Proposed performance thresholds were not applied.
+Ground truth for Desk Performance on this checkout. No broker behavior changed. These numbers were recorded before threshold ratification and were not judged against the frozen thresholds.
 
 ## Identity
 
