@@ -46,6 +46,14 @@ The Q01 reporter returns INVALID with a reason when evidence is missing. The ori
 
 ## Desktop findings
 
+### Commit probe under load
+
+The [direct commit campaign](commit-runs.md) used the probe built from `abf3679` and harness `675849b`. The revisions differ only in measurement scripts and documentation. Raw files are in `~/volts-bench/results/desk-commit-675849b`. Four CI workers were active at launch. The 100-reader workload used 200 fills/s and 500 quotes/s. Both A/A pairs split PASS and FAIL on changed-row display. Both 5 s wake rounds failed where their controls passed. Both 30 s wake rounds passed where their controls failed. The direction changes and control noise make the wake comparison inconclusive. These are diagnostic runs only.
+
+In round 08, display failed at 2180519064 ns with 2550/24030 above the limit. Publish to receipt p99 was 1888353659 ns and commit to receipt p99 was 25400781 ns. Investigate the pre-commit path as well as scheduling in #458, #459 and #460. Delivery delay also contributed in round 03, with descriptive commit to receipt p99 of 257352974 ns. Neither subtracting paint delay nor excluding repeated versions guarantees a pass. Keep the original end-to-end limit.
+
+### Earlier campaign with delivery bounds
+
 The [generated run table](measurement-runs.md) retains every A/A, A/B, B/A, instrumentation and scenario result. The 100-reader workload used 200 fills/s and 500 quotes/s. No change in display p99 attributable to wake breached the threshold, and neither duration showed a wake regression against its paired control. The original display tail grew while the paint interval distribution stayed close across durations. In every measured 30 s run, more than 1% of legacy samples were repeats. The old clock included time since those already-displayed quotes were published. Removing repeats and counting newly visible changes brought both arms below the frozen display limit. Slow-reader tails remain in the pooled and worst-reader data. This does not establish that delivery meets the limit at full load.
 
 Raw files are retained on the desktop under the Linux results directory `~/volts-bench/results/desk-measure-684a815`. The release binary was built from main `d0629af`. The harness revision in the table changed only measurement scripts. The manifest recorded an untracked Python bytecode directory. After capture the reporter added independent cut checks and exact RSS formatting. The generated table uses the rescored results. The earlier run format stored rounded ingress rates. New measured runs include elapsed nanoseconds for exact rate scoring.
