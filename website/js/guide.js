@@ -376,6 +376,7 @@
     if (chapter === 'architecture' || chapter === 'read-path') await loadScript('js/architecture.js');
     if (chapter === 'screens') await loadScript('js/viewer.js');
     if (chapter === 'performance') await loadScript('js/performance.js');
+    if (chapter === 'roadmap') await loadScript('js/roadmap.js');
   }
 
   async function route(first = false) {
