@@ -9,6 +9,7 @@ import {
 } from "@volts/client";
 import { GridSubscriptions } from "./subscriptions.js";
 import { OrderPin, observeOrder, renderComparison, type Observation } from "./order_pin.js";
+import { wireRecipes } from "./recipe.js";
 import StoreWorker from "./worker?worker";
 import { brokerConfig } from "./config.js";
 import { BatchedFlush } from "./batch.js";
@@ -2314,6 +2315,7 @@ export function bootConsole(): void {
     }
   });
 
+  wireRecipes();
   wireSqlPresets();
   sqlInput.addEventListener("input", () => updateSqlEditorStatus());
   sqlInput.addEventListener("keydown", (ev) => {

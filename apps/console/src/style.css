@@ -1863,3 +1863,32 @@ textarea:focus-visible {
 @media (max-width: 960px) {
   .workspace .inspector-drawer { max-width: 100%; }
 }
+
+.recipe-card {
+  width: min(100%, 46rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.8rem;
+  padding: 1rem;
+  flex: none;
+  font-size: var(--fs-lg);
+  line-height: 1.5;
+}
+.recipe-card :is(h2, p) { margin: 0; }
+.recipe-line { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.recipe-line label { flex: 1 1 12rem; min-width: 0; }
+.recipe-card :is(select, textarea) { width: 100%; display: block; margin-top: 0.3rem; }
+.recipe-card :is(select, input, textarea, button) { min-height: 2rem; padding: 0.4rem; }
+.recipe-card :focus-visible { outline: 2px solid var(--accent); }
+#recipe-result {
+  background: var(--bg);
+  padding: 0.7rem;
+  border-left: 2px solid var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: var(--fs);
+}
+
+#recipe-command { flex: 1 1 18rem; margin: 0; resize: none; }
+.recipe-line { align-items: center; }

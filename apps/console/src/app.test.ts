@@ -256,6 +256,21 @@ describe("Operations Console", () => {
     expect(text("#inspector-body")).toBe("");
   });
 
+  it("copies a local check and clears the report on recipe changes", async () => {
+    const peer = await start();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    input("#recipe-language", "java", "change");
+    input("#recipe-task", "snapshot", "change");
+    el("#recipe-copy").click();
+    expect(writeText).toHaveBeenCalledWith("./examples/run --check --json java snapshot");
+    input("#recipe-report", "<bad>");
+    expect(text("#recipe-result")).toContain("complete");
+    input("#recipe-task", "publish", "change");
+    expect(text("#recipe-result")).toContain("Waiting");
+    expect(peer.sent).toHaveLength(2);
+  });
+
   it("ignores messages and delayed closes from replaced sessions and reconnects on a real close", async () => {
     const old = await start();
     input("#topic-select", "orders", "change");

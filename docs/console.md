@@ -78,6 +78,12 @@ The inspector shows each observation's position, subscription epoch and row vers
 **Copy diff** copies only changed top-level fields and identifying metadata. An absent side is omitted from JSON. An explicit null remains null. One pair per tab is limited to 1 MiB of serialized images. Partial frames are ineligible. A subscription switch, disconnect or loss of access clears the pin.
 
 
+## Check an SDK recipe
+
+In **Demo & Load**, select a language and recipe, then **Copy check**. Run the command from the checkout on Linux using Bash 5 and GNU coreutils. Paste its JSON output into the report box to see the first failure, exit code, remedy, tool timings and dependency hints. The browser reads the pasted report locally. It cannot inspect your machine directly.
+
+For example, run `./examples/run --check --json python snapshot`. Omit `--json` for text. A successful preflight only checks local prerequisites. Cache presence does not establish offline completeness. To verify the actual interaction, run `./examples/run python snapshot` separately. That step can download packages, build and start a disposable broker.
+
 ## SOW explorer
 
 The State of the World (SOW) grid displays up to 800 keyed rows. Use the top topic selector to change subscriptions.

@@ -606,6 +606,23 @@
               <button id="demo-burst" type="button" class="btn-sm primary">Send demo burst</button>
               <button id="demo-refresh-metrics" type="button" class="btn-sm">Refresh metrics</button>
             </div>
+            <article class="card recipe-card" aria-labelledby="recipe-title">
+              <h2 id="recipe-title">Check a recipe</h2>
+              <div class="recipe-line">
+                <label>Language<select id="recipe-language"></select></label>
+                <label>Recipe<select id="recipe-task"></select></label>
+              </div>
+              <p id="recipe-info"></p>
+              <p>Run this in the checkout on Linux with Bash 5. It checks local tools without installing packages or opening a broker.</p>
+              <div class="recipe-line">
+                <textarea id="recipe-command" rows="2" aria-label="Local preflight command" readonly></textarea>
+                <button id="recipe-copy" class="btn-sm" type="button">Copy check</button>
+              </div>
+              <label>Paste the JSON report from your machine
+                <textarea id="recipe-report" rows="2" maxlength="16384" spellcheck="false" autocomplete="off"></textarea>
+              </label>
+              <output id="recipe-result" role="status"></output>
+            </article>
             <div id="analytics-summary" class="mono-block" aria-live="polite"></div>
           </section>
           </div>
