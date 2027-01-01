@@ -137,9 +137,11 @@ async fn width_and_grouping_preserve_ordinals_and_make_progress_around_stalls() 
                     .await
                     .expect("a busy first topic must not starve the last");
                 }
-                assert!(tokio::time::timeout(Duration::from_millis(10), ws.next())
-                    .await
-                    .is_err());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(10), recv(&mut ws))
+                        .await
+                        .is_err()
+                );
                 if width <= 1 {
                     assert_eq!(last.read().await.committed_offset(), 0);
                 }
