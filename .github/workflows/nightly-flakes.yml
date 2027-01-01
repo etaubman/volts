@@ -35,6 +35,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
       - name: Run every workspace test in every round
         env:
           ROUNDS: ${{ inputs.rounds || '5' }}
