@@ -43,7 +43,7 @@ const broker = spawn(new URL("../target/debug/volts-broker", import.meta.url).pa
   "--ws-bind", "127.0.0.1:9000", "--admin-bind", "127.0.0.1:9100",
 ], { cwd: dir, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("VOLTS_"))), stdio: "ignore" });
 try {
-  await waitReady(9100, broker);
+  await waitReady(9100, broker, 9000);
   const url = "ws://127.0.0.1:9000/v1/ws";
   const http = "http://127.0.0.1:9100";
   const feed = spawn(process.execPath, ["examples/console-demo.mjs", "--local-demo", "--once"], {
