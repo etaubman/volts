@@ -1,10 +1,15 @@
 //! Dedicated VOLTS session code for Connect. Legacy SDK defaults stay unchanged.
 
+mod reader;
 mod session;
 mod writer;
 
 pub use connect_contract::Receipt;
-pub use session::StrictSession;
+pub use reader::{
+    classify_removal, plan_resume, subscribe_snapshot, Progress, Reader, ReaderError, Removal,
+    ResumePlan, Row,
+};
+pub use session::{ReaderSession, StrictSession};
 pub use volts_protocol::{Limits, DEFAULT_LIMITS, SUBPROTOCOL, WS_PATH};
 pub use writer::{
     classify_write, durable_success, handshake_strict, retry_frame, WriteClass, WriteIdentity,

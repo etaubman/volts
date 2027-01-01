@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, "release/**"]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -14,7 +15,88 @@ env:
   RUSTFLAGS: -Dwarnings
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      heavy: ${{ steps.decide.outputs.heavy }}
+      lint: ${{ steps.decide.outputs.lint }}
+      frontend: ${{ steps.decide.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: decide
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          heavy=true
+          lint=true
+          frontend=true
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "${BASE_SHA}" ]; then
+              echo "pull_request event is missing base.sha" >&2
+              exit 1
+            fi
+            git fetch --no-tags origin "$BASE_SHA"
+            mapfile -t files < <(git diff --name-only "$BASE_SHA"...HEAD)
+            docs_only=true
+            website_or_docs=false
+            if [ "${#files[@]}" -eq 0 ]; then
+              docs_only=false
+            fi
+            is_docs_path() {
+              local f="$1"
+              case "$f" in
+                website/*|docs/*|*.md|examples/catalog.json|LICENSE|llms.txt|llms-full.txt|*/llms.txt|*/llms-full.txt)
+                  return 0
+                  ;;
+              esac
+              return 1
+            }
+            for f in "${files[@]}"; do
+              case "$f" in
+                website/*|docs/*) website_or_docs=true ;;
+              esac
+              if ! is_docs_path "$f"; then
+                docs_only=false
+              fi
+            done
+            stacked=false
+            if [ "$BASE_REF" != "main" ]; then
+              stacked=true
+            fi
+            if [ "$docs_only" = true ]; then
+              heavy=false
+              lint=false
+              frontend=true
+            elif [ "$stacked" = true ]; then
+              heavy=false
+              lint=true
+              frontend=false
+              if [ "$website_or_docs" = true ]; then
+                frontend=true
+              fi
+            fi
+            printf 'changed files (%s):\n' "${#files[@]}"
+            printf '  %s\n' "${files[@]+"${files[@]}"}"
+            printf 'docs_only=%s stacked=%s base=%s\n' "$docs_only" "$stacked" "$BASE_REF"
+          fi
+          printf 'heavy=%s lint=%s frontend=%s\n' "$heavy" "$lint" "$frontend"
+          {
+            echo "heavy=$heavy"
+            echo "lint=$lint"
+            echo "frontend=$frontend"
+          } >> "$GITHUB_OUTPUT"
+
   sdks:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -57,6 +139,8 @@ jobs:
           "$stage" scripts/test_dx_installs.py --bin-dir target/debug --out "$RUNNER_TEMP/consumers" rust native go java dotnet
 
   rust-lint:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.lint == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -74,6 +158,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   rust-test:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -89,6 +175,8 @@ jobs:
         run: cargo test --workspace --locked
 
   verify-v-early:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -108,6 +196,8 @@ jobs:
         run: cargo run --locked -p volts-xtask -- verify --id V03
 
   verify-v-mid:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -136,6 +226,8 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id V16
 
   verify-x-through-r4:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -191,6 +283,8 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id P05
 
   verify-r1-r3:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -229,6 +323,8 @@ jobs:
         run: cargo run --locked -p volts-xtask --release -- r1-evidence
 
   verify-r5:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
@@ -260,6 +356,8 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id X15
 
   verify-r6:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
@@ -286,6 +384,8 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_ACCEPT
 
   frontend:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.frontend == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:

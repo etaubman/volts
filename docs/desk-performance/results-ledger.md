@@ -15,7 +15,7 @@ P00 baseline numbers were recorded before this ratification. They remain ground 
 
 ## Capability advertisement
 
-2026-12-31: advertise a Desk Performance capability only after that mode is implemented and passing its acceptance tests. This revision does not advertise `dx_multi_topic_publish_v1`, `dx_view_batch_v1`, or any other new Desk Performance capability, even when the matching switch is on.
+2026-12-31: advertise a Desk Performance capability only after that mode is implemented and passing its acceptance tests. This revision does not advertise `dx_multi_topic_publish_v1`, `dx_view_batch_v1`, or any other new Desk Performance capability, even when the matching switch is on. Commit wake is an internal worker path, not a client capability.
 
 ## P03
 
@@ -24,3 +24,15 @@ P03 is a behavior-preserving publish refactor. It does not activate independent-
 ## P04
 
 P04 implements volatile independent-topic staging and advertises `dx_multi_topic_publish_v1` when the switch is on. Dispatch is still serial, so Track A benefit and rate-gate thresholds are not claimed here. Owner i9-13900KF WSL2 paired runs remain BLOCKED on this guest.
+
+## Track B · P07–P09
+
+Host: 4-CPU cloud guest. Candidate revision is the P09 branch with `--dx-commit-wake`. Control is the same binary with the switch off. Five interleaved rounds. Latency is client publish-to-CHANGE.
+
+| Gate | Frozen target | Measured | Verdict |
+| --- | --- | --- | --- |
+| B-benefit | ≥75% lower p99 commit-to-worker-start on sparse DX streams; no polling-dependent residual backlog | Sparse p99 11.619 ms → 1.549 ms (86.7% lower). 129-row drain completed in every candidate round. | PASS |
+| B-guardrail | no missed last write, busy spin or interior transaction cut; p99 regression ≤5% on protected mixed streams | 0 missed candidate samples. Mixed p99 ratio 0.033. Transaction interiors stay hidden in P07 tests. | PASS |
+| changed-row-display-p99 | ≤500 ms | 100-user low-rate wake screen 905.207 ms; control 901.431 ms | FAIL |
+
+Owner i9 paired 30 s rounds: BLOCKED. Replay the 100-user low-rate desk command with a wake wrapper around the candidate binary.

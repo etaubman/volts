@@ -136,6 +136,7 @@ pub struct AppState {
     pub(crate) queues: Arc<crate::named_queues::Catalog>,
     read_fields: Arc<crate::read_fields::Restrictions>,
     pub(crate) request_router: Arc<dx::rpc::Router>,
+    pub(crate) plan_registry: Arc<crate::plan_registry::PlanRegistry>,
 }
 
 /// Failures while opening configured resources, before either listener binds.
@@ -197,6 +198,7 @@ pub struct BrokerRuntime {
     reloader_started: Arc<AtomicBool>,
     // Both listeners must see the same topic owners, including in diagnostics.
     commit_lanes: Arc<TopicCommitLanes>,
+    plan_registry: Arc<crate::plan_registry::PlanRegistry>,
 }
 
 impl BrokerRuntime {
@@ -396,6 +398,9 @@ impl BrokerRuntime {
             read_fields,
             queues,
             auth,
+            plan_registry: crate::plan_registry::PlanRegistry::new(
+                crate::plan_registry::next_broker_id(),
+            ),
         })
     }
 
@@ -510,6 +515,7 @@ impl BrokerRuntime {
             publish_gather: Arc::clone(&self.publish_gather),
             queues: self.queues.clone(),
             read_fields: self.read_fields.clone(),
+            plan_registry: self.plan_registry.clone(),
             generation: self.config.generation.clone(),
             ready,
             shutting_down: self.shutting_down_tx.subscribe(),
@@ -1096,6 +1102,7 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
     .await;
     let mut desk = state.desk_performance.diagnostics();
     desk["publishGather"] = state.publish_gather.snapshot();
+    desk["planRegistry"] = state.plan_registry.snapshot();
     Json(json!({
         "policyEpoch": policy_epoch,
         "runtimeProfile": format!("{:?}", state.runtime_profile),
