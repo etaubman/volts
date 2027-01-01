@@ -1503,7 +1503,7 @@ mod tests {
         let docs = [
             ("k0", Some(json!({"b": 2, "a": [1, "x\"y"], "px": 1.5}))),
             ("k1", None),
-            ("k2", Some(json!({"u": "Ã©\n"}))),
+            ("k2", Some(json!({"u": "é\n"}))),
             ("k0", Some(json!({"v": -3, "nested": {"z": null}}))),
         ];
         for (i, (key, doc)) in docs.into_iter().enumerate() {
