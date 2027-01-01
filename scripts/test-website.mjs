@@ -242,7 +242,7 @@ try {
       routes.push(path.slice(base.length));
       continue;
     }
-    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.1\.[34]|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
+    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.(1\.[34]|2\.0)|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
     const shaPrefix = path.match(/^https:\/\/github\.com\/etaubman\/volts\/blob\/[0-9a-f]{40}\//);
     const prefix = path.startsWith(base) ? base : (shaPrefix ? shaPrefix[0] : repo + "/blob/main/");
     assert.ok(path.startsWith(prefix), path);
