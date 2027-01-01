@@ -1,0 +1,47 @@
+name: Paired ramp latency
+on:
+  workflow_dispatch:
+    inputs:
+      control:
+        description: Trusted control commit SHA from this repository
+        required: true
+  push:
+    branches: [main]
+    paths:
+      - 'crates/volts-broker/**'
+      - 'scripts/ramp-pair.sh'
+      - '.github/workflows/ramp-pair.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dedicated-volts-benchmark
+  cancel-in-progress: false
+
+jobs:
+  ramp:
+    if: github.repository == 'etaubman/volts' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, volts-benchmark]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: control
+          ref: ${{ inputs.control || github.event.before }}
+          persist-credentials: false
+      - name: Require control in main history
+        run: git -C candidate merge-base --is-ancestor "$(git -C control rev-parse HEAD)" HEAD
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - run: bash candidate/scripts/ramp-pair.sh control candidate evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ramp-pairs
+          path: evidence/
+          if-no-files-found: error
