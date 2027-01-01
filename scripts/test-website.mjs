@@ -665,6 +665,9 @@ try {
   );
   assert.equal(overviewRows.length, 36);
   assert.equal(overviewRows[0][0], "Multi-topic publish batching");
+  assert.equal(overviewRows[0][4], "In progress");
+  assert.equal(overviewRows[2][0], "Pre-serialization conflation with viewport batches");
+  assert.equal(overviewRows[2][4], "In progress");
   assert.equal(overviewRows[3][0], "Shared live queries");
   assert.equal(overviewRows[4][0], "SBE and pluggable codecs");
   assert.equal(overviewRows[14][0], "Hardware-aware profiles");
@@ -688,9 +691,10 @@ try {
   assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
   await page.selectOption("#roadmap-track", "all");
   await page.selectOption("#roadmap-status", "In progress");
-  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 2);
-  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(0).innerText(), /Pre-serialization conflation with viewport batches/);
-  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(1).innerText(), /VOLTS Connect platform/);
+  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 3);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(0).innerText(), /Multi-topic publish batching/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(1).innerText(), /Pre-serialization conflation with viewport batches/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(2).innerText(), /VOLTS Connect platform/);
   await page.selectOption("#roadmap-status", "all");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + "#roadmap");
