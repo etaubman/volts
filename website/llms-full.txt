@@ -2972,7 +2972,7 @@ Public items extracted from source. Each entry lists owner, signature, parameter
 
 Maintainer generation commands are in [About this guide](https://volts.ethantaubman.com/#about) and `docs/website.md`.
 
-**548** public items documented. Evidence: **0** live, **86** compiled, **207** parsed, **4** symbol-only, **251** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
+**548** public items documented. Evidence: **0** live, **81** compiled, **207** parsed, **9** symbol-only, **251** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
 
 The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See `website/data/wire-registry.json`.
 
@@ -2987,7 +2987,7 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | [Python SDK](https://volts.ethantaubman.com/#examples/python-readings) | 34 | 6 | 0 | 28 | 0 |
 | [C SDK](https://volts.ethantaubman.com/#examples/c-readings) | 9 | 3 | 0 | 6 | 0 |
 | [C++ SDK](https://volts.ethantaubman.com/#examples/cpp-readings) | 11 | 0 | 0 | 11 | 0 |
-| [Java SDK](https://volts.ethantaubman.com/#examples/java-readings) | 10 | 5 | 0 | 5 | 0 |
+| [Java SDK](https://volts.ethantaubman.com/#examples/java-readings) | 10 | 0 | 0 | 5 | 5 |
 | [C# SDK](https://volts.ethantaubman.com/#examples/csharp-readings) | 7 | 0 | 0 | 3 | 4 |
 | [Go SDK](https://volts.ethantaubman.com/#sdks/sdks-negotiated-clients) | 15 | 4 | 0 | 11 | 0 |
 | [Embed API](https://volts.ethantaubman.com/#api/api-sdk-method) | 14 | 0 | 0 | 14 | 0 |
@@ -2998,7 +2998,7 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | [Binary frames](https://volts.ethantaubman.com/#binary) | 5 | 0 | 0 | 5 | 0 |
 | [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 38 | 0 | 38 | 0 | 0 |
 | [Error codes](https://volts.ethantaubman.com/#errors) | 24 | 0 | 24 | 0 | 0 |
-| Total | 548 | 86 | 207 | 251 | 4 |
+| Total | 548 | 81 | 207 | 251 | 9 |
 
 ## Broker CLI flags[#](https://volts.ethantaubman.com/#api/api-cli-flag)
 
@@ -13591,7 +13591,7 @@ volts_session_publish(session, "update", "sensors", "S-1048", "{\"status\":\"ONL
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -13631,7 +13631,7 @@ session.supports("snapshot");
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -13653,7 +13653,7 @@ session.subscribe("online", "sensors", "/status = 'ONLINE'");
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -13675,7 +13675,7 @@ session.publish("sensors", "S-1048", Map.of("status", "ONLINE", "value", "0"));
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -13697,7 +13697,7 @@ session.unsubscribe("online", 1);
 
 **Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-**Evidence.** compiled
+**Evidence.** symbol-only
 
 Example
 
@@ -16899,15 +16899,33 @@ Results on open pull requests, not on `main`:
 
 - Track C P11 ([#287](https://github.com/etaubman/volts/pull/287)): changed-row display is INVALID (it measured publish-to-batch age, not screen paint).
 
-Owner i9-13900KF paired runs are not recorded in this note.
+i9-13900KF paired runs[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-i9-13900kf-paired-runs)
+Build `ef5f89f` (`main`), release profile, broker pinned to performance cores 0–7 and load generator to cores 8–15. Control and candidate are the same binary; the candidate adds `--dx-commit-wake`. No CI jobs or other heavy processes ran during any timed run. Verdicts were scored by hand against the frozen thresholds.
+
+Track B latency pair, five interleaved rounds. Descriptive only: 40 samples per arm per round, so each round's p99 is its maximum.
+
+| Measure | Control, median of round p99 | `--dx-commit-wake`, median of round p99 | Result |
+| --- | --- | --- | --- |
+| Sparse streams | 20.492 ms | 0.466 ms | 97.7% lower (target ≥75%): PASS |
+| Mixed streams | 20.450 ms | 0.323 ms | 0.016× control (limit ≤1.05×): PASS |
+| Residual backlog drain | 129 of 129 rows in 5 of 5 rounds | 129 of 129 rows in 5 of 5 rounds | PASS |
+| Missed last write | 0 | 0 | PASS |
+
+Baseline (P00, all switches off) rate gates fail on this machine. Fills reached 82–86% of the offered rate and quotes 31–32% in the full-rate runs, against a target of ≥95%. Sustained 70k/s is not met. The 500-user peak memory was 1,748.8 MiB, under the 3,072 MiB cap.
+
+100-user low-rate desk screen, changed-row display p99, five interleaved 30-second rounds: 7,110.7 ms with the switch off and 7,115.8 ms with `--dx-commit-wake` (medians). Both fail the 500 ms limit.
+
+Not yet measured: all-user pooled p99, healthy-reader age, repair time and drain time. No tool in the repository measures them against a live broker yet.
 
 ### Known issues[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-known-issues)
 
 - **Benchmark reporter fix not merged.** [#310](https://github.com/etaubman/volts/pull/310) repairs `scripts/paired-bench.mjs`, which can label a threshold that was not the one checked and can treat zero-sample or missing-counter reports as correct.
 
-- **Changed-row display p99 still FAIL (905 vs 901 ms).** `--dx-commit-wake` lowers sparse delivery latency; it does not bring the desk display tail under 500 ms.
+- **Changed-row display tail.** Changed-row display p99 fails the 500 ms limit with the switch on and off. It grows with run length: about 0.9 s in 5-second runs and about 7.1 s in 30-second runs on the i9. The suspected cause is the load driver's model of the screen rather than broker delivery. This is under investigation and is not fixed in this release.
 
-- **i9 qualification pending.** Paired 30-second rounds on the owner i9-13900KF are not recorded here.
+- **Baseline rate gates fail.** The ≥95% offered-rate and sustained 70k/s gates are not met.
+
+- **Some gates not yet measured.** All-user pooled p99, healthy-reader age, repair time and drain time have no live measurement yet.
 
 - **View-batch reducers disagree.** The TypeScript and Python `QUERY_DIFF_BATCH` fixture consumers can disagree depending on how a batch is split, and the Python consumer accepts some malformed input. A fix is open in [#307](https://github.com/etaubman/volts/pull/307). The broker does not send these frames in this revision.
 

@@ -6560,12 +6560,24 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <li>Track A (<a href="https://github.com/etaubman/volts/pull/299">#299</a>): the p99 ACK guardrail rescores INVALID, because the arms ran unpaced instead of at matched load. The Track A benefit is FAIL (+7.3%).</li>
 <li>Track C P11 (<a href="https://github.com/etaubman/volts/pull/287">#287</a>): changed-row display is INVALID (it measured publish-to-batch age, not screen paint).</li>
 </ul>
-<p>Owner i9-13900KF paired runs are not recorded in this note.</p>
+<h4 id="changelog-v0-2-0-i9-13900kf-paired-runs">i9-13900KF paired runs<a class="anchor" href="#changelog/changelog-v0-2-0-i9-13900kf-paired-runs">#</a></h4>
+<p>Build <code>ef5f89f</code> (<code>main</code>), release profile, broker pinned to performance cores 0–7 and load generator to cores 8–15. Control and candidate are the same binary; the candidate adds <code>--dx-commit-wake</code>. No CI jobs or other heavy processes ran during any timed run. Verdicts were scored by hand against the frozen thresholds.</p>
+<p>Track B latency pair, five interleaved rounds. Descriptive only: 40 samples per arm per round, so each round's p99 is its maximum.</p>
+<div class="tablewrap"><table><thead><tr><th>Measure</th><th>Control, median of round p99</th><th><code>--dx-commit-wake</code>, median of round p99</th><th>Result</th></tr></thead><tbody>
+<tr><td>Sparse streams</td><td>20.492 ms</td><td>0.466 ms</td><td>97.7% lower (target ≥75%): PASS</td></tr>
+<tr><td>Mixed streams</td><td>20.450 ms</td><td>0.323 ms</td><td>0.016× control (limit ≤1.05×): PASS</td></tr>
+<tr><td>Residual backlog drain</td><td>129 of 129 rows in 5 of 5 rounds</td><td>129 of 129 rows in 5 of 5 rounds</td><td>PASS</td></tr>
+<tr><td>Missed last write</td><td>0</td><td>0</td><td>PASS</td></tr>
+</tbody></table></div>
+<p>Baseline (P00, all switches off) rate gates fail on this machine. Fills reached 82–86% of the offered rate and quotes 31–32% in the full-rate runs, against a target of ≥95%. Sustained 70k/s is not met. The 500-user peak memory was 1,748.8 MiB, under the 3,072 MiB cap.</p>
+<p>100-user low-rate desk screen, changed-row display p99, five interleaved 30-second rounds: 7,110.7 ms with the switch off and 7,115.8 ms with <code>--dx-commit-wake</code> (medians). Both fail the 500 ms limit.</p>
+<p>Not yet measured: all-user pooled p99, healthy-reader age, repair time and drain time. No tool in the repository measures them against a live broker yet.</p>
 <h3 id="changelog-v0-2-0-known-issues">Known issues<a class="anchor" href="#changelog/changelog-v0-2-0-known-issues">#</a></h3>
 <ul>
 <li><strong>Benchmark reporter fix not merged.</strong> <a href="https://github.com/etaubman/volts/pull/310">#310</a> repairs <code>scripts/paired-bench.mjs</code>, which can label a threshold that was not the one checked and can treat zero-sample or missing-counter reports as correct.</li>
-<li><strong>Changed-row display p99 still FAIL (905 vs 901 ms).</strong> <code>--dx-commit-wake</code> lowers sparse delivery latency; it does not bring the desk display tail under 500 ms.</li>
-<li><strong>i9 qualification pending.</strong> Paired 30-second rounds on the owner i9-13900KF are not recorded here.</li>
+<li><strong>Changed-row display tail.</strong> Changed-row display p99 fails the 500 ms limit with the switch on and off. It grows with run length: about 0.9 s in 5-second runs and about 7.1 s in 30-second runs on the i9. The suspected cause is the load driver's model of the screen rather than broker delivery. This is under investigation and is not fixed in this release.</li>
+<li><strong>Baseline rate gates fail.</strong> The ≥95% offered-rate and sustained 70k/s gates are not met.</li>
+<li><strong>Some gates not yet measured.</strong> All-user pooled p99, healthy-reader age, repair time and drain time have no live measurement yet.</li>
 <li><strong>View-batch reducers disagree.</strong> The TypeScript and Python <code>QUERY_DIFF_BATCH</code> fixture consumers can disagree depending on how a batch is split, and the Python consumer accepts some malformed input. A fix is open in <a href="https://github.com/etaubman/volts/pull/307">#307</a>. The broker does not send these frames in this revision.</li>
 <li><strong>Track C batch work deferred.</strong> P11 is open in <a href="https://github.com/etaubman/volts/pull/287">#287</a>. P12 and P13 are deferred.</li>
 <li><strong>Track D P16 conflicting.</strong> <a href="https://github.com/etaubman/volts/pull/294">#294</a> conflicts with its base branch.</li>
