@@ -17,6 +17,9 @@ path = "src/bin/volts_durable_cli.rs"
 name = "lease_walkthrough"
 path = "examples/lease_walkthrough.rs"
 
+[features]
+strict-crash-tests = []
+
 [dependencies]
 volts-types = { path = "../volts-types" }
 volts-model = { path = "../volts-model" }

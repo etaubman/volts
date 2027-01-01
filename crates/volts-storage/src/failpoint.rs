@@ -151,3 +151,23 @@ pub fn check(point: FailPoint) -> Result<(), FailPointCrash> {
     }
     Ok(())
 }
+
+/// Only the selected partition stops. The parent waits for the marker
+/// and kills this disposable process without running shutdown handlers.
+#[cfg(feature = "strict-crash-tests")]
+pub fn crash_boundary(partition_dir: &std::path::Path, boundary: &str) {
+    if std::env::var("VOLTS_TEST_BOUNDARY").as_deref() != Ok(boundary) {
+        return;
+    }
+    let Some(root) = std::env::var_os("VOLTS_TEST_ROOT") else {
+        return;
+    };
+    let root = std::path::PathBuf::from(root);
+    if partition_dir != root.join("partition") {
+        return;
+    }
+    std::fs::File::create_new(root.join(boundary)).expect("signal crash boundary");
+    loop {
+        std::thread::park();
+    }
+}
