@@ -149,6 +149,46 @@ describe("Operations Console", () => {
     expect(text("#tape")).toContain("REMOVE");
   });
 
+  it("keeps the grid live until apply and discards cancelled or refused previews", async () => {
+    const peer = await start();
+    function snapshot(sid: string, key: string, cut: string) {
+      peer.receive({ sid, op: "SNAPSHOT_BEGIN", epoch: 1, cut: { 0: cut } });
+      peer.receive({ sid, op: "ROWS", epoch: 1, rows: [{ key, data: {} }] });
+    }
+    const end = (sid: string) => peer.receive({ sid, op: "SNAPSHOT_END", epoch: 1 });
+    snapshot("console-1", "working", "100");
+    end("console-1");
+    input("#filter-expr", "/region = 'EMEA'");
+    el("#filter-preview").click();
+    snapshot("console-2", "cancelled", "101");
+    el("#filter-cancel").click();
+    end("console-2");
+    expect(peer.sent.at(-1)).toMatchObject({ op: "UNSUBSCRIBE", sid: "console-2" });
+    el("#filter-preview").click();
+    peer.receive({ op: "ERROR", rid: "console-3", code: "PERMISSION_DENIED" });
+    expect(text("#subscription-notice")).toContain("PERMISSION_DENIED");
+    expect(el<HTMLButtonElement>("#filter-apply").disabled).toBe(true);
+    input("#filter-expr", "/region = 'APAC'");
+    el("#filter-preview").click();
+    snapshot("console-4", "chosen", "9007199254740993");
+    peer.receive({ op: "UPSERT", sid: "console-1", epoch: 1, key: "during", offset: "102", data: {} });
+    end("console-4");
+    await tick();
+    expect(text("#sow-grid")).toContain("during");
+    expect(text("#sow-grid")).not.toContain("chosen");
+    expect(text("#subscription-notice")).toContain("102 / candidate 9007199254740993");
+    expect(text("#subscription-notice")).toContain("Sample out · working, during");
+    peer.receive({ op: "UPSERT", sid: "console-4", epoch: 1, key: "after", data: {} });
+    el("#filter-apply").click();
+    expect(text("#sow-grid")).toContain("after");
+    expect(text("#sow-grid")).not.toContain("working");
+    expect(peer.sent.at(-1)).toMatchObject({ op: "UNSUBSCRIBE", sid: "console-1" });
+    peer.close();
+    await tick();
+    expect(text("#live-indicator")).toBe("STALE");
+    expect(text("#sow-live-badge")).toBe("STALE");
+  });
+
   it("ignores messages and delayed closes from replaced sessions and reconnects on a real close", async () => {
     const old = await start();
     input("#topic-select", "orders", "change");
@@ -349,7 +389,7 @@ describe("Operations Console", () => {
     el("[data-filter]").click();
     expect(peer.sent.at(-1)).toMatchObject({ where: "/status = 'WORKING'" });
     input("#filter-expr", "/status = 'NEW'");
-    el("#filter-apply").click();
+    el("#filter-preview").click();
     expect(peer.sent.at(-1)).toMatchObject({ where: "/status = 'NEW'" });
     input("#sow-grid-search", "nonexistent");
     el('[data-console-action="reset-sow-filter"]').click();

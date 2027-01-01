@@ -230,6 +230,11 @@ export function bootConsole(): void {
   );
   let sow = new SnapshotEpoch();
   const subscriptionNotice = document.getElementById("subscription-notice")!;
+  const previewButton = document.querySelector<HTMLButtonElement>("#filter-preview")!;
+  const applyButton = document.querySelector<HTMLButtonElement>("#filter-apply")!;
+  const cancelButton = document.querySelector<HTMLButtonElement>("#filter-cancel")!;
+  const refreshButton = document.querySelector<HTMLButtonElement>("#filter-refresh")!;
+  const acceptedLabel = document.getElementById("accepted-filter")!;
   let subscriptions: GridSubscriptions | undefined;
   let acceptedFilter = filterInput.value;
   let session: VoltsSession | undefined;
@@ -1110,7 +1115,7 @@ export function bootConsole(): void {
     const op = String(msg.op);
     const boundary =
       op === "SNAPSHOT_BEGIN" || op === "SNAPSHOT_END" || op === "REPLAY_BEGIN";
-    workerBridge.enqueue(msg, boundary);
+    if (op !== "SNAPSHOT_END") workerBridge.enqueue(msg, boundary);
     if (op === "SNAPSHOT_END") {
       sowGridCellCache.clear();
     } else if (msg.key && (op === "UPSERT" || op === "REMOVE" || op === "DELTA")) {
@@ -1787,6 +1792,7 @@ export function bootConsole(): void {
     // paths check ownership before touching the display or scheduling a retry.
     subscriptions?.dispose();
     subscriptions = undefined;
+    showSubscription("Connecting…");
     workerBridge.reset();
     session = current;
     previous?.close();
@@ -1810,7 +1816,6 @@ export function bootConsole(): void {
       // Register the reader before SUBSCRIBE so an immediate snapshot can
       // deliver its opening boundary as soon as the request reaches the broker.
       const owner = subscriptions = new GridSubscriptions(current, activeTopic, (message) => {
-        subscriptionNotice.textContent = message;
         const active = owner.active;
         if (!active) {
           statusEl.textContent = "Connected · stale";
@@ -1830,8 +1835,10 @@ export function bootConsole(): void {
           for (let i = 0; i < rows.length; i += 256) {
             workerBridge.enqueue({ op: "ROWS", sid, epoch, rows: rows.slice(i, i + 256) });
           }
+          workerBridge.enqueue({ op: "SNAPSHOT_END", sid, epoch }, true);
           if (!livePaused) paintGrid();
         }
+        showSubscription(message);
         syncPanelLiveBadges();
         uiFlush.schedule();
       });
@@ -1847,6 +1854,7 @@ export function bootConsole(): void {
       onSessionClose(current, () => {
         if (session !== current) return;
         owner.dispose();
+        showSubscription("Disconnected · preview cleared");
         wsLinkState = "disconnected";
         syncPanelLiveBadges();
         statusEl.textContent = "disconnected";
@@ -1871,9 +1879,27 @@ export function bootConsole(): void {
     }
   }
 
-  function resubscribe(): void {
-    if (subscriptions && session?.connected) subscriptions.request(filterInput.value);
-    else subscriptionNotice.textContent = "Disconnected · wait for reconnect";
+  function showSubscription(message: string): void {
+    const candidate = subscriptions?.pending;
+    const ready = !!candidate?.preview && candidate.grid.isComplete();
+    applyButton.disabled = !ready || livePaused;
+    cancelButton.disabled = !candidate?.preview;
+    refreshButton.hidden = !subscriptions?.canRefresh || !subscriptions.active;
+    acceptedLabel.textContent = `${subscriptions?.active ? "Live" : "Last filter"} · ${acceptedFilter || "All rows"}`;
+    subscriptionNotice.classList.toggle("ready", ready);
+    subscriptionNotice.textContent = message || "Edit the expression and preview its effect before applying.";
+  }
+
+  function previewFilter(): void {
+    if (subscriptions && session?.connected) subscriptions.request(filterInput.value, true);
+    else showSubscription("Disconnected · wait for reconnect");
+  }
+
+  function cancelPreview(): void {
+    if (!subscriptions?.pending?.preview && !subscriptions?.canRefresh) return;
+    subscriptions.canRefresh = false;
+    subscriptions.cancel();
+    showSubscription("Preview cancelled");
   }
 
   function exportSql(fmt: "csv" | "json"): void {
@@ -1962,6 +1988,8 @@ export function bootConsole(): void {
   // both controls have resumed, regardless of the order of the clicks.
   function toggleLivePause(): void {
     livePaused = !livePaused;
+    applyButton.disabled = livePaused || !subscriptions?.pending?.grid.isComplete();
+    applyButton.title = livePaused ? "Resume to apply" : "";
     applyPauseToggleButton(livePauseToggle, livePaused);
     if (livePaused) {
       tapeFrozen ??= tapeBuffer.snapshot();
@@ -2076,13 +2104,23 @@ export function bootConsole(): void {
   });
 
   reconnectBtn.addEventListener("click", () => void connect());
-  document.getElementById("filter-apply")?.addEventListener("click", () => void resubscribe());
+  previewButton.addEventListener("click", previewFilter);
+  filterInput.addEventListener("input", cancelPreview);
+  applyButton.addEventListener("click", () => {
+    if (!livePaused && subscriptions?.apply()) previewButton.focus();
+  });
+  cancelButton.addEventListener("click", () => {
+    cancelPreview();
+    filterInput.value = acceptedFilter;
+    previewButton.focus();
+  });
+  refreshButton.addEventListener("click", () => subscriptions?.refresh(filterInput.value));
   document.querySelectorAll(".chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       const f = chip.getAttribute("data-filter");
       if (f) {
         filterInput.value = f;
-        void resubscribe();
+        previewFilter();
       }
     });
   });
@@ -2281,7 +2319,7 @@ export function bootConsole(): void {
       if (sowGridSearch) {
         sowGridSearch.value = "";
       }
-      void resubscribe();
+      previewFilter();
       uiFlush.schedule();
     }
   });

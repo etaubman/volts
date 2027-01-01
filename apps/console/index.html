@@ -297,7 +297,10 @@
                   value="/status = 'WORKING'"
                   aria-label="SOW filter expression"
                 />
-                <button type="button" id="filter-apply" class="btn-sm">Apply</button>
+                <button type="button" id="filter-preview" class="btn-sm" aria-describedby="preview-cost">Preview</button>
+                <button type="button" id="filter-apply" class="btn-sm" disabled>Apply</button>
+                <button type="button" id="filter-cancel" class="btn-sm" disabled>Cancel</button>
+                <button type="button" id="filter-refresh" class="btn-sm danger" hidden>Refresh with gap</button>
                 <button type="button" class="chip" data-filter="/status = 'WORKING'">WORKING</button>
                 <button type="button" class="chip" data-filter="/region = 'EMEA'">EMEA</button>
               </div>
@@ -306,6 +309,10 @@
                 <button type="button" id="wb-patch" class="btn-sm">Patch</button>
                 <button type="button" id="wb-delete" class="btn-sm danger">Delete</button>
               </div>
+            </div>
+            <div class="filter-context">
+              <span id="accepted-filter" tabindex="0"></span>
+              <span id="preview-cost">Preview may scan the topic · 1 extra stream · 8 MiB · 30 s</span>
             </div>
             <div id="subscription-notice" role="status" tabindex="0"></div>
             <input
