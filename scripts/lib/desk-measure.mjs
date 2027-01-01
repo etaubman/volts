@@ -1,0 +1,101 @@
+const integer = (n) => Number.isSafeInteger(n) && n >= 0;
+
+function requireData(condition, reason) {
+  if (!condition) throw new Error(reason);
+}
+
+function p99(values) {
+  requireData(values.length > 0 && values.every(integer), "empty or invalid sample series");
+  return [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.99) - 1];
+}
+
+function tail(values, limit) {
+  const value = p99(values);
+  const late = values.filter((n) => n > limit).length;
+  const note = values.length < 10000 ? " (descriptive)" : "";
+  return {
+    verdict: value <= limit ? "PASS" : "FAIL",
+    measured: `p99 ${value} ns${note}, ${late}/${values.length} above limit`,
+  };
+}
+
+export function deskMeasurements(doc, score) {
+  const m = doc.measurement;
+  const cfg = doc.configuration;
+  const users = cfg.users;
+  function readers() {
+    requireData(m, "NOT MEASURED — missing reader traces");
+    requireData(integer(users) && users > 0 && m.readers?.length === users &&
+      new Set(m.readers.map((r) => r.user)).size === users &&
+      m.readers.every((r) => integer(r.user) && r.user < users &&
+        typeof r.slow === "boolean" && typeof r.rejoin === "boolean"), "missing or duplicate reader");
+    requireData(integer(m.start) && integer(m.end) && m.end - m.start === cfg.seconds * 1e9 &&
+      m.periodNs === 250000000 && m.scenario === cfg.measure, "invalid measurement window");
+    return m.readers;
+  }
+  function ages() {
+    const rs = readers();
+    requireData(m.quoteAckNs?.length === cfg.market * cfg.seconds &&
+      m.quoteAckNs.length > 0 && m.quoteAckNs.every((v, i, xs) =>
+        integer(v) && v >= m.start && (!i || v >= xs[i - 1])), "incomplete quote timeline");
+    requireData(rs.every((r) => r.agesNs?.length === cfg.seconds * 4 &&
+      r.agesNs.every(integer)), "missing scheduled samples");
+    return rs;
+  }
+  const rows = [];
+  if (m || cfg.measure) {
+    rows.push(score("changed-row-display-p99", "version changes at paint", () => {
+      requireData(doc.status === "reconciled", "incomplete screen run");
+      const samples = [];
+      for (const r of readers()) {
+        for (const [now, , , changes] of r.paints) {
+          for (const [, sent, received, applied, , fresh] of changes) {
+            requireData([sent, received, applied, now].every(integer) &&
+              sent <= received && received <= applied && applied <= now, "invalid change clock");
+            if (fresh) samples.push(now - sent);
+          }
+        }
+      }
+      requireData(samples.length === m.changed.samples && p99(samples) === m.changed.p99Ns,
+        "changed samples disagree");
+      return tail(samples, 500000000);
+    }));
+  }
+  rows.push(score("all-user-stricter-pooled-p99", "all scheduled ticks", () => {
+    const rs = ages();
+    const result = tail(rs.flatMap((r) => r.agesNs), 500000000);
+    result.measured += ", worst reader p99 " + Math.max(...rs.map((r) => p99(r.agesNs))) + " ns";
+    return result;
+  }));
+  rows.push(score("healthy-reader-steady-age", "maximum per healthy reader", () => {
+    const rs = ages();
+    const healthy = rs.filter((r) => !r.slow && !r.rejoin);
+    requireData(healthy.length, "no healthy readers");
+    const maxima = healthy.map((r) => Math.max(...r.agesNs));
+    const failed = maxima.filter((v) => v > 500000000).length;
+    return { verdict: failed ? "FAIL" : "PASS",
+      measured: `max ${Math.max(...maxima)} ns, ${failed}/${healthy.length} over limit, ${rs.length - healthy.length} planned fault readers` };
+  }));
+  rows.push(score("repair-p99", "resume to validated image", () => {
+    const faults = readers().filter((r) => r.rejoin);
+    requireData(faults.length && faults.length === Math.round(users / 10), "missing planned repairs");
+    return tail(faults.map((r) => {
+      requireData(integer(r.resume) && integer(r.repaired) && r.resume >= m.start &&
+        r.repaired >= r.resume, "incomplete repair");
+      return r.repaired - r.resume;
+    }), 5000000000);
+  }));
+  rows.push(score("drain", "independent reconciliation", () => {
+    const rs = readers();
+    const matched = rs.filter((r) => integer(r.drained) && r.drained >= m.end);
+    const complete = matched.length === users && doc.verifiedAtDrain === users &&
+      doc.status === "reconciled" && integer(doc.expectedCritical) &&
+      doc.expectedCritical === doc.observedCritical;
+    const measured = `${matched.length}/${users} reconciled, last ${Math.max(0, ...matched.map((r) => r.drained - m.end))} ns`;
+    if (m.scenario === "D3") return { verdict: "INVALID", measured,
+      reason: "D3 recovery " + (complete ? "complete" : "incomplete") + ", outside drain gate" };
+    requireData(["D1", "D2", "D4"].includes(m.scenario), "unknown scenario");
+    return { verdict: complete && matched.every((r) => r.drained - m.end <= 30e9) ? "PASS" : "FAIL", measured };
+  }));
+  return rows;
+}
