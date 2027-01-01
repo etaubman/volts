@@ -208,10 +208,16 @@ impl NativeJournal {
         }
         journal.verify_overlap(recovery)?;
         if !read_only {
-            let file = active_file(&dir.join(wal_name(last)))?;
+            let path = dir.join(wal_name(last));
+            let file = active_file(&path)?;
             let end = journal.segments[&last].len;
             if file.metadata()?.len() != end {
                 // inspect proved this is an incomplete, unsynced active tail.
+                // Windows denies SetEndOfFile on an append-only handle.
+                // Keep the live writer append-only and grant write access
+                // solely for this validated repair under the journal lock.
+                #[cfg(windows)]
+                let file = OpenOptions::new().write(true).open(&path)?;
                 file.set_len(end)?;
                 file.sync_all()?;
             }

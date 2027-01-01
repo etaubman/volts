@@ -100,8 +100,10 @@ fn independent_wal_cut_and_frontier_vectors() -> io::Result<()> {
 #[test]
 fn refusal_before_append_does_not_consume_an_offset() -> io::Result<()> {
     let dir = TempDir::new()?;
-    let mut journal = open(dir.path());
+    // Windows enforces the exclusive file lock even for test snapshots.
+    drop(open(dir.path()));
     let before = contents(dir.path());
+    let mut journal = open(dir.path());
     for bad in [
         sample(2),
         NativeRecord {
@@ -139,9 +141,11 @@ fn refusal_before_append_does_not_consume_an_offset() -> io::Result<()> {
     ] {
         assert!(journal.append(&bad, true).is_err());
     }
-    assert_eq!(contents(dir.path()), before);
     assert!(!journal.is_fenced());
     assert_eq!((journal.written(), journal.synced()), (0, 0));
+    drop(journal);
+    assert_eq!(contents(dir.path()), before);
+    let mut journal = open(dir.path());
     journal.append(&sample(1), true)?;
     assert_eq!(replay(&journal), vec![sample(1)]);
     Ok(())
@@ -190,6 +194,7 @@ fn identity_exclusivity_legacy_guard_and_reader_only() -> io::Result<()> {
     );
     assert!(reader.sync().is_err());
     assert!(reader.checkpoint().is_err());
+    drop(reader);
     assert_eq!(contents(path), before);
     let legacy = TempDir::new()?;
     drop(DurablePartition::open(legacy.path(), [0; 16]).unwrap());
@@ -217,6 +222,28 @@ fn links_and_wrong_stream_are_refused_before_repair() -> io::Result<()> {
     fs::remove_file(a.join(WAL))?;
     fs::copy(b.join(WAL), a.join(WAL))?;
     assert!(NativeJournal::open(&a, ID, false).is_err());
+    Ok(())
+}
+
+#[test]
+fn strict_append_after_torn_tail_repair_preserves_both_records() -> io::Result<()> {
+    let dir = TempDir::new()?;
+    let path = dir.path();
+    let wal = path.join(WAL);
+    let mut writer = open(path);
+    writer.append(&sample(1), true)?;
+    writer.append(&sample(2), false)?;
+    drop(writer);
+    let complete = fs::read(&wal)?;
+    fs::write(&wal, &complete[..complete.len() - 1])?;
+    let mut repaired = NativeJournal::open(path, ID, false)?;
+    assert_eq!((repaired.written(), repaired.synced()), (1, 1));
+    repaired.append(&sample(2), true)?;
+    drop(repaired);
+    assert_eq!(fs::read(&wal)?, complete);
+    let reader = NativeJournal::open(path, ID, true)?;
+    assert_eq!(reader.synced(), 2);
+    assert_eq!(replay(&reader), vec![sample(1), sample(2)]);
     Ok(())
 }
 
