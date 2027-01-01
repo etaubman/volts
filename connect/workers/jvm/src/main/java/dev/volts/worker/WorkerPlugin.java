@@ -6,5 +6,6 @@ public interface WorkerPlugin {
     boolean idempotent();
     default void beforeCredit() {}
     boolean apply(String eventId, byte[] payload) throws Exception;
+    /** Persist through this ordinal before returning. Repeating an ordinal after restart must be safe. */
     void checkpoint(long through) throws Exception;
 }

@@ -39,6 +39,22 @@ impl Session {
     }
 }
 
+fn pending(db: &Connection, safe: u64) -> Result<bool> {
+    if safe == 0 {
+        return Ok(false);
+    }
+    let state: String = db
+        .query_row("SELECT state FROM event WHERE ordinal=?1", [safe], |r| {
+            r.get(0)
+        })
+        .map_err(storage)?;
+    match state.as_str() {
+        "confirmed" => Ok(true),
+        "checkpointed" => Ok(false),
+        _ => Err(invalid()),
+    }
+}
+
 impl Task {
     pub fn open(path: &Path, principal: &str, schema: &str, replay_safe: bool) -> Result<Self> {
         if principal.is_empty() || schema.is_empty() {
@@ -102,6 +118,11 @@ impl Task {
         self.db
             .query_row("SELECT safe FROM task", [], |r| r.get(0))
             .map_err(storage)
+    }
+
+    /// A confirmed effect and a worker checkpoint are distinct durable facts.
+    pub fn checkpoint_pending(&self) -> Result<bool> {
+        pending(&self.db, self.prefix()?)
     }
 
     pub fn hello(&mut self, frame: Envelope) -> Result<(Session, Envelope)> {
@@ -172,10 +193,23 @@ impl Task {
                 op: Some(op),
             });
         }
+        // A reconnect may have lost the barrier after committing settlement.
+        // Replay only the checkpoint, even for a non-idempotent provider.
+        if let (Phase::Credit, Op::Credit(c)) = (&session.phase, &op) {
+            if c.records != 1 || !(1..=MAX_BYTES as u32).contains(&c.bytes) {
+                return Err(invalid());
+            }
+            if pending(&tx, safe)? {
+                tx.commit().map_err(storage)?;
+                session.phase = Phase::Checkpoint(safe);
+                return Ok(Envelope {
+                    epoch,
+                    op: Some(Op::Checkpoint(Barrier { through: safe })),
+                });
+            }
+        }
         let (next, response) = match (&session.phase, op) {
-            (Phase::Credit, Op::Credit(credit))
-                if credit.records == 1 && (1..=MAX_BYTES as u32).contains(&credit.bytes) =>
-            {
+            (Phase::Credit, Op::Credit(credit)) => {
                 let row: Option<(String, Vec<u8>, String)> = tx
                     .query_row(
                         "SELECT event_id,payload,state FROM event WHERE ordinal=?1",
@@ -241,6 +275,15 @@ impl Task {
                 }
             }
             (Phase::Checkpoint(n), Op::Checkpoint(b)) if *n == b.through => {
+                let changed = tx
+                    .execute(
+                        "UPDATE event SET state='checkpointed' WHERE ordinal=?1 AND state='confirmed'",
+                        [b.through],
+                    )
+                    .map_err(storage)?;
+                if changed != 1 {
+                    return Err(invalid());
+                }
                 (Phase::Credit, Op::Checkpoint(b))
             }
             (Phase::Drain(n), Op::Drain(d)) if *n == d.through => (Phase::Closed, Op::Drain(d)),

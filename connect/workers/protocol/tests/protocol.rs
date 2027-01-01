@@ -152,6 +152,11 @@ fn takeover_rejects_stale_and_preserves_confirmed_event() {
     reopened.enqueue("source-1", b"original").unwrap();
     assert!(reopened.enqueue("source-1", b"changed").is_err());
     let (mut latest, _) = reopened.hello(hello()).unwrap();
+    assert!(reopened.checkpoint_pending().unwrap());
+    let barrier = reopened.receive(&mut latest, credit(3)).unwrap();
+    assert_eq!(barrier, frame(3, Op::Checkpoint(Barrier { through: 1 })));
+    reopened.receive(&mut latest, barrier).unwrap();
+    assert!(!reopened.checkpoint_pending().unwrap());
     assert!(matches!(
         reopened.receive(&mut latest, credit(3)).unwrap().op,
         Some(Op::Drain(_))
@@ -196,4 +201,32 @@ fn one_bounded_record_per_credit() {
         assert!(task.receive(&mut session, credit(1)).is_err());
     }
     assert_eq!(task.prefix().unwrap(), 0);
+}
+
+#[test]
+fn restart_replays_only_pending_barrier_before_more_credit() {
+    let path = db("checkpoint");
+    let open = || Task::open(&path, "orders", "v1", false).unwrap();
+    let mut task = open();
+    task.enqueue("source-1", b"first").unwrap();
+    task.enqueue("source-2", b"second").unwrap();
+    let (mut session, _) = task.hello(hello()).unwrap();
+    sent(&mut task, &mut session, 1);
+    let lost = task
+        .receive(&mut session, ack(1, Outcome::Confirmed))
+        .unwrap();
+    drop(task);
+    let mut task = open();
+    let (mut session, _) = task.hello(hello()).unwrap();
+    let barrier = task.receive(&mut session, credit(2)).unwrap();
+    assert_eq!(barrier, frame(2, Op::Checkpoint(Barrier { through: 1 })));
+    assert!(task.receive(&mut session, lost).is_err());
+    assert!(task.receive(&mut session, credit(2)).is_err());
+    assert!(task.checkpoint_pending().unwrap());
+    task.receive(&mut session, barrier).unwrap();
+    drop(task);
+    let mut task = open();
+    assert!(!task.checkpoint_pending().unwrap());
+    let (mut session, _) = task.hello(hello()).unwrap();
+    assert_eq!(sent(&mut task, &mut session, 3).event_id, "source-2");
 }

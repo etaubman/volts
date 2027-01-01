@@ -8,7 +8,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for i in 1..=16 {
         task.enqueue(&format!("id-{i}"), format!("order-{i}").as_bytes())?;
     }
-    if task.prefix()? == 16 {
+    if task.prefix()? == 16 && !task.checkpoint_pending()? {
         println!("all 16 confirmed");
         return Ok(());
     }

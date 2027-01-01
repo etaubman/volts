@@ -28,7 +28,7 @@ start() {
   server=$!
   wait_for "$socket"
 }
-for phase in worker-before supervisor-before worker-after supervisor-after stdout; do
+for phase in worker-before supervisor-before worker-after supervisor-after worker-checkpoint supervisor-checkpoint stdout; do
   dir="$tmp/$phase"
   mkdir -m 700 "$dir"
   base=(java -Xmx96m -XX:MaxDirectMemorySize=32m -cp "$cp" "-Dlab.output=$dir/effects")
@@ -36,6 +36,8 @@ for phase in worker-before supervisor-before worker-after supervisor-after stdou
   fixture=(dev.volts.worker.Worker "$socket" lab-worker orders.v1 fixture)
   if [[ "$phase" = *before ]]; then
     "${base[@]}" -Dlab.waitBeforeCredit=true "${fixture[@]}" &
+  elif [[ "$phase" = *checkpoint ]]; then
+    "${base[@]}" -Dlab.holdCheckpoint=16 "${fixture[@]}" &
   elif [[ "$phase" = stdout ]]; then
     mkfifo "$dir/out"
     exec 9<>"$dir/out"
@@ -45,6 +47,10 @@ for phase in worker-before supervisor-before worker-after supervisor-after stdou
   fi
   client=$!
   wait_for "$dir/effects/hold"
+  if [[ "$phase" = *checkpoint ]]; then
+    test "$(cat "$dir/effects/checkpoint")" = 15
+    test "$(cat "$dir/effects/id-16")" = order-16
+  fi
   if [[ "$phase" = stdout ]]; then
     sleep 1
     kill -0 "$client"

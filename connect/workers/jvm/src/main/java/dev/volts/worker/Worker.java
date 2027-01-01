@@ -22,8 +22,12 @@ public final class Worker implements StreamObserver<Envelope> {
     private StreamObserver<Envelope> sender;
     private long epoch;
     private long last;
-    private boolean drained;
-    private boolean checkpointSent;
+    private enum Phase { HELLO, HEARTBEAT, CREDIT, SETTLED, CHECKPOINT, DRAIN, CLOSED }
+    private Phase phase = Phase.HELLO;
+
+    private void require(Phase expected) {
+        if (phase != expected) throw new IllegalStateException();
+    }
 
     private Worker(WorkerPlugin plugin, String principal, String schema) {
         this.plugin = plugin;
@@ -45,6 +49,7 @@ public final class Worker implements StreamObserver<Envelope> {
 
     private void credit() {
         plugin.beforeCredit();
+        phase = Phase.CREDIT;
         sender.onNext(message().setCredit(Credit.newBuilder().setRecords(1).setBytes(LIMIT)).build());
     }
 
@@ -56,18 +61,29 @@ public final class Worker implements StreamObserver<Envelope> {
             if (epoch == 0 && !frame.hasHello()) throw new IllegalStateException();
             switch (frame.getOpCase()) {
                 case HELLO -> {
+                    require(Phase.HELLO);
                     Hello hello = frame.getHello();
                     if (epoch != 0 || hello.getMajor() != 1 || !principal.equals(hello.getPrincipal())
                             || !schema.equals(hello.getSchema())
                             || !hello.getCapabilitiesList().containsAll(java.util.List.of("credit","checkpoint"))) {
                         throw new IllegalStateException();
                     }
+                    if (hello.getCapabilitiesList().contains("idempotent") && !plugin.idempotent()) {
+                        throw new IllegalStateException();
+                    }
                     epoch = frame.getEpoch();
+                    phase = Phase.HEARTBEAT;
                     sender.onNext(message().setHeartbeat(Heartbeat.newBuilder().setCounter(1)).build());
                 }
-                case HEARTBEAT -> credit();
+                case HEARTBEAT -> {
+                    require(Phase.HEARTBEAT);
+                    if (frame.getHeartbeat().getCounter() != 1) throw new IllegalStateException();
+                    credit();
+                }
                 case RECORD -> {
+                    require(Phase.CREDIT);
                     var record = frame.getRecord();
+                    if (record.getOrdinal() <= 0 || record.getEventId().isEmpty()) throw new IllegalStateException();
                     if (!schema.equals(record.getSchema()) || record.getPayload().size() > LIMIT
                             || (last != 0 && record.getOrdinal() != last + 1)) {
                         throw new IllegalStateException();
@@ -79,34 +95,48 @@ public final class Worker implements StreamObserver<Envelope> {
                         confirmed = false;
                     }
                     last = record.getOrdinal();
+                    phase = confirmed ? Phase.SETTLED : Phase.CLOSED;
                     var outcome = confirmed ? Settlement.Outcome.CONFIRMED : Settlement.Outcome.UNCERTAIN;
                     sender.onNext(message().setSettle(Settlement.newBuilder()
                             .setEventId(record.getEventId()).setOrdinal(last).setOutcome(outcome)).build());
                 }
                 case CHECKPOINT -> {
-                    if (frame.getCheckpoint().getThrough() != last) throw new IllegalStateException();
-                    if (!checkpointSent) {
+                    long through = frame.getCheckpoint().getThrough();
+                    if (through <= 0) throw new IllegalStateException();
+                    // A fresh stream may need to finish a prior epoch's barrier.
+                    if (phase == Phase.CREDIT && last == 0) {
+                        last = through;
+                        phase = Phase.SETTLED;
+                    }
+                    if (through != last) throw new IllegalStateException();
+                    if (phase == Phase.SETTLED) {
                         plugin.checkpoint(last);
-                        checkpointSent = true;
+                        phase = Phase.CHECKPOINT;
                         sender.onNext(frame);
                     } else {
-                        checkpointSent = false;
+                        require(Phase.CHECKPOINT);
                         credit();
                     }
                 }
                 case DRAIN -> {
-                    if (last != 0 && frame.getDrain().getThrough() != last) throw new IllegalStateException();
-                    if (!drained) {
-                        drained = true;
+                    long through = frame.getDrain().getThrough();
+                    if (through < 0 || (last != 0 && through != last)) throw new IllegalStateException();
+                    if (phase == Phase.CREDIT) {
+                        last = through;
+                        phase = Phase.DRAIN;
                         sender.onNext(frame);
                     } else {
+                        require(Phase.DRAIN);
+                        if (through != last) throw new IllegalStateException();
+                        phase = Phase.CLOSED;
                         sender.onCompleted();
-                        result.complete(frame.getDrain().getThrough());
+                        result.complete(through);
                     }
                 }
                 default -> throw new IllegalStateException();
             }
         } catch (Exception failure) {
+            phase = Phase.CLOSED;
             result.completeExceptionally(new IllegalStateException("worker refused frame"));
         }
     }

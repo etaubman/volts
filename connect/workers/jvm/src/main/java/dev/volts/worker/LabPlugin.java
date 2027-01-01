@@ -57,6 +57,16 @@ public final class LabPlugin implements WorkerPlugin {
     }
 
     public void checkpoint(long through) throws Exception {
-        Files.writeString(root.resolve("checkpoint"), Long.toString(through));
+        if (through == Long.getLong("lab.holdCheckpoint", -1L)) {
+            Files.createFile(root.resolve("hold"));
+            Thread.sleep(30000);
+        }
+        Path tmp = Files.createTempFile(root, "checkpoint-", ".tmp");
+        Files.writeString(tmp, Long.toString(through), StandardOpenOption.WRITE, StandardOpenOption.SYNC);
+        Files.move(tmp, root.resolve("checkpoint"), StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING);
+        try (FileChannel dir = FileChannel.open(root, StandardOpenOption.READ)) {
+            dir.force(true);
+        }
     }
 }
