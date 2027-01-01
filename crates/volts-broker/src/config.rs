@@ -66,6 +66,16 @@ pub struct BrokerConfig {
     pub query_indexes: Vec<crate::QueryIndex>,
     /// Per-principal read projections loaded by the operator at startup.
     pub read_fields: Vec<crate::ReadFields>,
+    /// Explicit operator opt-in. Sidecars never come from a session.
+    pub codec_registry: bool,
+    pub codec_layouts: Vec<Vec<u8>>,
+    pub enable_protobuf: bool,
+    /// Separate, incompatible data root for journaled native topics.
+    pub native_data_dir: Option<PathBuf>,
+    pub native_read_only: bool,
+    pub create_native_root: bool,
+    pub native_mixed: bool,
+    pub native_no_bind: bool,
     pub topic_manifests: Vec<Arc<volts_schema::manifest::Compiled>>,
     /// Retain an exact in-process commit-time prefix for historical reads.
     pub exact_history: bool,
@@ -118,6 +128,14 @@ impl Default for BrokerConfig {
             auth_file: None,
             query_indexes: Vec::new(),
             read_fields: Vec::new(),
+            codec_registry: false,
+            codec_layouts: Vec::new(),
+            enable_protobuf: false,
+            native_data_dir: None,
+            native_read_only: false,
+            create_native_root: false,
+            native_mixed: false,
+            native_no_bind: false,
             topic_manifests: Vec::new(),
             exact_history: false,
             transactions: false,

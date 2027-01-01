@@ -1,12 +1,12 @@
 //! Zero-copy friendly encode/decode helpers for `flux.bin.v1` (Wave 9).
 
 use crate::binary::{
-    extensions_encoded, BinaryError, CommandCode, ExtensionField, HEADER_LEN, MAJOR_VERSION,
+    encode_into, split_frame, BinaryError, CommandCode, ExtensionField, HEADER_LEN,
 };
 
 /// Reusable destination for encoded frames. Each successful call replaces
 /// the previous bytes while retaining capacity for the next frame. The
-/// extensions are encoded separately before resizing the destination.
+/// extension block is written directly into the same allocation.
 #[derive(Debug, Default)]
 pub struct ReusableFrameBuffer {
     inner: Vec<u8>,
@@ -49,27 +49,18 @@ impl ReusableFrameBuffer {
         extensions: &[ExtensionField],
         payload: &[u8],
     ) -> Result<usize, BinaryError> {
-        let ext_bytes = extensions_encoded(extensions)?;
-        let total = HEADER_LEN
-            .checked_add(ext_bytes.len())
-            .and_then(|n| n.checked_add(payload.len()))
-            .ok_or(BinaryError::Overflow)?;
-        if total > u32::MAX as usize {
-            return Err(BinaryError::Overflow);
-        }
-        self.inner.resize(total, 0);
-        self.inner[0..4].copy_from_slice(&(total as u32).to_be_bytes());
-        self.inner[4] = MAJOR_VERSION;
-        self.inner[5] = command as u8;
-        self.inner[6..8].copy_from_slice(&flags.to_be_bytes());
-        self.inner[8..12].copy_from_slice(&topic_handle.to_be_bytes());
-        self.inner[12..16].copy_from_slice(&sub_handle.to_be_bytes());
-        self.inner[16..24].copy_from_slice(&source_offset.to_be_bytes());
-        self.inner[24..32].copy_from_slice(&ingest_ns.to_be_bytes());
-        self.inner[32..40].copy_from_slice(&correlation.to_be_bytes());
-        self.inner[HEADER_LEN..HEADER_LEN + ext_bytes.len()].copy_from_slice(&ext_bytes);
-        self.inner[HEADER_LEN + ext_bytes.len()..].copy_from_slice(payload);
-        Ok(total)
+        encode_into(
+            &mut self.inner,
+            command,
+            flags,
+            topic_handle,
+            sub_handle,
+            source_offset,
+            ingest_ns,
+            correlation,
+            extensions,
+            payload,
+        )
     }
 }
 
@@ -86,33 +77,12 @@ pub struct BorrowedFrame<'a> {
 /// extension block by length and passes the command byte through unchanged.
 /// Use [`crate::decode_binary_frame`] to validate a new stream or inspect
 /// individual extension boundaries.
-///
-/// # Panics
-///
-/// The caller must supply the four-byte extension length after the fixed
-/// header. A buffer of 40 to 43 bytes can panic if it passes the initial
-/// checks. Keep at least 44 bytes available before calling this function.
 pub fn parse_borrowed(buffer: &[u8]) -> Result<BorrowedFrame<'_>, BinaryError> {
-    if buffer.len() < HEADER_LEN {
-        return Err(BinaryError::TooShort);
-    }
-    let total = u32::from_be_bytes(buffer[0..4].try_into().unwrap()) as usize;
-    if total < HEADER_LEN || buffer.len() < total {
-        return Err(BinaryError::InvalidLength);
-    }
-    if buffer[4] != MAJOR_VERSION {
-        return Err(BinaryError::UnsupportedVersion);
-    }
-    let ext_total =
-        u32::from_be_bytes(buffer[HEADER_LEN..HEADER_LEN + 4].try_into().unwrap()) as usize;
-    let payload_off = HEADER_LEN + 4 + ext_total;
-    if payload_off > total {
-        return Err(BinaryError::InvalidLength);
-    }
+    let parts = split_frame(buffer, u32::MAX as usize)?;
     Ok(BorrowedFrame {
-        total_len: total,
-        command: buffer[5],
-        topic_handle: u32::from_be_bytes(buffer[8..12].try_into().unwrap()),
-        payload: &buffer[payload_off..total],
+        total_len: parts.header.total_len as usize,
+        command: parts.header.command,
+        topic_handle: parts.header.topic_handle,
+        payload: parts.payload,
     })
 }

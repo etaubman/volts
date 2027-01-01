@@ -18,7 +18,10 @@ pub use publish_pipeline::{
     PublishPipelineTelemetry,
 };
 
-pub use alloc::{AllocationSnapshot, AllocationStats};
+pub use alloc::{
+    measure_on_thread, AllocationSnapshot, AllocationStats, MeasuredThreadAllocator,
+    MeasuredThreadSnapshot,
+};
 pub use channel::{MpscBounded, SpscRing};
 pub use fastpath::{verify_x01, FastRoute, FixedSchemaMessage, PayloadPool};
 pub use queue::{QueueSnapshot, QueueTelemetry};

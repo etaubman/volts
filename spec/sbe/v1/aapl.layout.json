@@ -1,0 +1,19 @@
+{
+  "profileVersion": 1,
+  "topic": "md.quotes",
+  "generation": 1,
+  "manifestHash": "649780eb2ef4dc3979109860b0c03393823304f305b173d8559777fb5327bf89",
+  "schemaId": 71,
+  "templateId": 1,
+  "layoutVersion": 0,
+  "message": "Quote",
+  "byteOrder": "littleEndian",
+  "blockLength": 32,
+  "codecs": ["sbe", "protobuf"],
+  "fields": [
+    {"name":"symbol","id":1,"offset":0,"width":8},
+    {"name":"bid","id":2,"offset":8,"width":8,"scale":6},
+    {"name":"ask","id":3,"offset":16,"width":8,"scale":6},
+    {"name":"eventTime","id":4,"offset":24,"width":8,"excludeSignedMin":true}
+  ]
+}

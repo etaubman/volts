@@ -47,7 +47,17 @@ impl Engine {
         offset: u64,
         committed_at: u64,
     ) -> Result<StagedCommit> {
-        let mutation = &write.mutation;
+        #[cfg(not(feature = "native-codecs"))]
+        let Input::Json(mutation) = &write.mutation;
+        #[cfg(feature = "native-codecs")]
+        let Input::Json(mutation) = &write.mutation
+        else {
+            return Err("UNSUPPORTED");
+        };
+        #[cfg(feature = "native-codecs")]
+        if self.native.is_some() {
+            return Err("UNSUPPORTED");
+        }
         let key: Arc<str> = Arc::from(mutation.key().ok_or("BAD_SCHEMA")?);
         let prev_version = self.state.version_of(&key).unwrap_or_default();
         let prepared = self
@@ -141,7 +151,7 @@ impl Engine {
                 _ => None,
             };
             writes.push(PreparedWrite {
-                mutation: entry.mutation.clone(),
+                mutation: Input::Json(entry.mutation.clone()),
                 data,
                 if_absent: false,
                 expiration: None,

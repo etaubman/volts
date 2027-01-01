@@ -142,6 +142,7 @@ public final class SessionTest {
             assert stalled.closes == 1;
         }
         WebSocketTest.run();
+        NativeSessionTest.run();
         PipelinedSessionTest.run();
         AsyncSessionTest.run();
         System.out.println("java_session_tests_ok");

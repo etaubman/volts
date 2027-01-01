@@ -138,6 +138,43 @@ jobs:
           "$stage" scripts/dx_artifact_smoke.py --broker target/debug/volts-broker --wheelhouse "$RUNNER_TEMP/wheels" --out "$RUNNER_TEMP/browser-python"
           "$stage" scripts/test_dx_installs.py --bin-dir target/debug --out "$RUNNER_TEMP/consumers" rust native go java dotnet
 
+  native-codecs:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check opt-in broker and layout inspector
+        run: |
+          cargo clippy --locked -p volts-broker --features native-codecs --lib --bin volts-broker --example native_bench --test native_codecs -- -D warnings
+          cargo test --locked -p volts-broker --features native-codecs --lib native
+          cargo test --locked -p volts-broker --features native-codecs --test native_codecs
+          cargo build --locked -p volts-codec --bin volts-layout
+      - name: Verify generated SBE and Protobuf peers on WS and WSS
+        run: |
+          python3 -m pip install websockets==16.0
+          ./scripts/test-native-clients.sh
+      - name: Check storage vectors, restart, authorization and negative controls
+        run: |
+          python3 spec/sbe/v1/storage_vectors.py
+          python3 -B scripts/native_recovery.py --out "$RUNNER_TEMP/native-recovery" --auth --graceful
+          python3 -B scripts/native_fault_matrix.py --primary sbe --out "$RUNNER_TEMP/sbe-matrix"
+          python3 -B scripts/native_fault_matrix.py --primary protobuf --out "$RUNNER_TEMP/protobuf-matrix"
+          python3 -B -m unittest discover -s scripts -p 'test_native_*.py'
+          git diff --exit-code -- spec/sbe/
+
   rust-lint:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.lint == 'true')

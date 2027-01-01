@@ -187,6 +187,8 @@ pub enum FrameClass {
 enum Large {
     Shared(Arc<str>),
     Owned(String),
+    #[cfg(feature = "native-codecs")]
+    Binary(Vec<u8>),
 }
 
 impl Large {
@@ -194,6 +196,8 @@ impl Large {
         match self {
             Large::Shared(s) => s.as_bytes(),
             Large::Owned(s) => s.as_bytes(),
+            #[cfg(feature = "native-codecs")]
+            Large::Binary(b) => b,
         }
     }
 }
@@ -280,6 +284,20 @@ impl WsOut {
         if let Some(body) = body {
             self.large_bytes += body.bytes().len();
             self.large.push((self.buf.len(), body));
+        }
+    }
+
+    #[cfg(feature = "native-codecs")]
+    pub(crate) fn push_binary(&mut self, bytes: Vec<u8>) {
+        if !self.admit(FrameClass::Application) {
+            return;
+        }
+        ws_header(&mut self.buf, 2, bytes.len());
+        if bytes.len() >= self.plan.body_reference_bytes {
+            self.large_bytes += bytes.len();
+            self.large.push((self.buf.len(), Large::Binary(bytes)));
+        } else {
+            self.buf.extend_from_slice(&bytes);
         }
     }
 
@@ -555,11 +573,26 @@ pub(crate) async fn ws_upgrade(State(state): State<AppState>, mut req: Request) 
     let (Some(key), true) = (key, valid) else {
         return (StatusCode::BAD_REQUEST, "websocket upgrade required").into_response();
     };
-    let protocol = header_has_token(
-        headers,
-        header::SEC_WEBSOCKET_PROTOCOL,
-        volts_protocol::SUBPROTOCOL,
-    );
+    let protocol = headers
+        .get_all(header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|s| s.split(','))
+        .map(str::trim)
+        .find_map(|p| {
+            if p.eq_ignore_ascii_case(volts_protocol::SUBPROTOCOL) {
+                Some(volts_protocol::SUBPROTOCOL)
+            } else {
+                #[cfg(feature = "native-codecs")]
+                {
+                    state.topics.native.protocol(p)
+                }
+                #[cfg(not(feature = "native-codecs"))]
+                {
+                    None
+                }
+            }
+        });
     let Some(on_upgrade) = req.extensions_mut().remove::<hyper::upgrade::OnUpgrade>() else {
         return (StatusCode::UPGRADE_REQUIRED, "connection is not upgradable").into_response();
     };
@@ -568,8 +601,18 @@ pub(crate) async fn ws_upgrade(State(state): State<AppState>, mut req: Request) 
             return;
         };
         let io = hyper_util::rt::TokioIo::new(upgraded);
-        let ws = WebSocketStream::from_raw_socket(io, Role::Server, None).await;
-        crate::server::handle_socket(ws, state).await;
+        let limit = state.limits.limits.max_frame_bytes;
+        let config = protocol
+            .filter(|p| *p != volts_protocol::SUBPROTOCOL)
+            .map(
+                |_| tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+                    max_message_size: Some(limit),
+                    max_frame_size: Some(limit),
+                    ..Default::default()
+                },
+            );
+        let ws = WebSocketStream::from_raw_socket(io, Role::Server, config).await;
+        crate::server::handle_socket(ws, state, protocol).await;
     });
     let mut res = Response::new(Body::empty());
     *res.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
@@ -579,10 +622,10 @@ pub(crate) async fn ws_upgrade(State(state): State<AppState>, mut req: Request) 
     if let Ok(accept) = HeaderValue::from_str(&derive_accept_key(key.as_bytes())) {
         h.insert(header::SEC_WEBSOCKET_ACCEPT, accept);
     }
-    if protocol {
+    if let Some(protocol) = protocol {
         h.insert(
             header::SEC_WEBSOCKET_PROTOCOL,
-            HeaderValue::from_static(volts_protocol::SUBPROTOCOL),
+            HeaderValue::from_static(protocol),
         );
     }
     res
@@ -973,6 +1016,41 @@ mod tests {
                 socket_vectored: false,
             }
         );
+    }
+
+    #[cfg(feature = "native-codecs")]
+    #[tokio::test]
+    async fn native_short_writes_preserve_all_length_boundaries() {
+        for vectored in [true, false] {
+            for max in [1, 3, 127, 4096] {
+                let mut out = WsOut::with_plan(EgressWritePlan::for_session(false, vectored));
+                let mut expected = Vec::new();
+                for len in [0usize, 1, 125, 126, 127, 65535, 65536, 65537] {
+                    expected.push(0x82);
+                    match len {
+                        0..=125 => expected.push(len as u8),
+                        126..=65535 => {
+                            expected.push(126);
+                            expected.extend_from_slice(&(len as u16).to_be_bytes());
+                        }
+                        _ => {
+                            expected.push(127);
+                            expected.extend_from_slice(&(len as u64).to_be_bytes());
+                        }
+                    }
+                    let body: Vec<_> = (0..len).map(|i| (i % 251) as u8).collect();
+                    expected.extend_from_slice(&body);
+                    out.push_binary(body);
+                }
+                let mut w = Trickle {
+                    out: Vec::new(),
+                    max,
+                };
+                out.write_to(&mut w).await.unwrap();
+                assert_eq!(w.out.len(), expected.len());
+                assert!(w.out == expected, "vectored={vectored}, max={max}");
+            }
+        }
     }
 
     #[tokio::test]

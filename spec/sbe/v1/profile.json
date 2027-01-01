@@ -1,0 +1,75 @@
+{
+  "profileVersion": 1,
+  "subprotocols": ["flux.sbe.v1", "flux.protobuf.v1"],
+  "webSocketPath": "/v1/ws",
+  "capability": "codec_registry",
+  "strictReceiptCapability": "strict_receipt",
+  "controlEncoding": "JSON UTF-8",
+  "messagesPerBinaryFrame": 1,
+  "byteOrder": "bigEndian",
+  "limits": {
+    "frameBytes": 1048576,
+    "bodyBytes": 262144,
+    "extensionBytes": 1024,
+    "keyBytes": 256,
+    "producerBytes": 256
+  },
+  "header": {
+    "fixedBytes": 40,
+    "fields": [
+      ["totalLength", "u32", 0],
+      ["major", "u8", 4],
+      ["command", "u8", 5],
+      ["flags", "u16", 6],
+      ["topicHandle", "u32", 8],
+      ["subHandle", "u32", 12],
+      ["sourceOffset", "u64", 16],
+      ["ingestNs", "u64", 24],
+      ["correlation", "u64", 32],
+      ["extensionLength", "u32", 40]
+    ],
+    "constants": {"major": 1, "flags": 0, "ingestNs": 0}
+  },
+  "extensions": {
+    "prefix": ["type:u16", "length:u16"],
+    "requiredMask": 32768,
+    "singleRequiredType": 32849
+  },
+  "publish": {
+    "command": 10,
+    "correlation": "rid",
+    "constants": {"subHandle": 0, "sourceOffset": 0, "metadataVersion": 1},
+    "metadata": [
+      ["metadataVersion", "u8", 0],
+      ["mutation", "u8", 1],
+      ["floor", "u8", 2],
+      ["expectedPresent", "u8", 3],
+      ["keyLength", "u16", 4],
+      ["producerLength", "u16", 6],
+      ["expectedVersion", "u64", 8],
+      ["producerSeq", "u64", 16],
+      ["key", "utf8", 24],
+      ["producerId", "utf8", "24+keyLength"]
+    ],
+    "mutations": {"replace": 0, "delete": 1},
+    "floors": {"APPLIED": 0, "WRITTEN": 1, "DURABLE": 2}
+  },
+  "delivery": {
+    "command": 20,
+    "correlation": "dseq",
+    "constants": {"metadataVersion": 1},
+    "metadata": [
+      ["metadataVersion", "u8", 0],
+      ["change", "u8", 1],
+      ["keyLength", "u16", 2],
+      ["version", "u64", 4],
+      ["epoch", "u64", 12],
+      ["key", "utf8", 20]
+    ],
+    "changes": {"SNAPSHOT": 1, "UPSERT": 2, "DELETE": 3, "FILTER_EXIT": 4}
+  },
+  "bodies": {
+    "flux.sbe.v1": {"byteOrder": "littleEndian", "header": ["blockLength:u16", "templateId:u16", "schemaId:u16", "version:u16"], "schema": "quote.xml"},
+    "flux.protobuf.v1": {"schema": "quote.proto", "fieldOrder": "ascending", "presence": "required"}
+  }
+}

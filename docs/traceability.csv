@@ -112,3 +112,7 @@ R6.7,R6,crates/volts-broker routing+fastpath+reader isolation,R6_TAIL,cargo run 
 R6.2,R6,multi-process chaos+soak harness,R6_CHAOS,cargo run --locked -p volts-xtask --release -- verify --id R6_CHAOS,crates/volts-broker/tests/r6_chaos_multiprocess.rs,codex,DONE
 R6.2,R6,throughput/tail soak+RSS evidence,R6_SOAK,cargo run --locked -p volts-xtask --release -- verify --id R6_SOAK,target/evidence/R6_SOAK/,codex,DONE
 R6.3,R6,native client ecosystem+wire conformance,R6_SDK,cargo run --locked -p volts-xtask --release -- verify --id R6_SDK,clients/*+crates/volts-ffi,codex,DONE
+E05-P21,E05,volts-codec registry and negotiated profiles,S00-S03,docs/native-layouts.md,volts-codec,IN_PROGRESS
+E05-P22,E05,standalone native owner and adapters,S04-S10,crates/volts-broker/tests/native_codecs.rs,volts-broker,IN_PROGRESS
+E05-P23,E05,journal recovery and release review,S11-S15,docs/native-qualification.md,volts-storage,IN_PROGRESS
+E05-PROTOBUF,E05,Protobuf broker adapter,independent record validation and live peers,scripts/test-native-clients.sh,volts-codec,IN_PROGRESS
