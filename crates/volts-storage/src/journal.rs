@@ -444,10 +444,8 @@ impl JournalWriter {
         remove_stale_segment_parts(&dir);
         // Reopen the newest segment: appending to an older one after rotation would
         // interleave offsets across segments and break ordered replay.
-        let segment_id = sorted_segments(&dir)?
-            .last()
-            .and_then(|p| segment_id_of(p))
-            .unwrap_or(0);
+        let existing = sorted_segments(&dir)?;
+        let segment_id = existing.last().and_then(|p| segment_id_of(p)).unwrap_or(0);
         let segment_path = dir.join(format!("segment-{segment_id:08}.log"));
         let mut file = OpenOptions::new()
             .create(true)
@@ -495,6 +493,21 @@ impl JournalWriter {
             next_offset = start_offset.saturating_add(1);
         } else {
             next_offset = scan_segment_last_offset(&mut file, &segment_path)? + 1;
+        }
+        // Replay sees the OS page cache after process loss. With no
+        // persisted sync frontier, even sealed segments can still belong
+        // to a background job that never ran. Establish the watermark
+        // before accepting strict retries, one file handle at a time.
+        for path in existing {
+            if path != segment_path && segment_id_of(&path).is_some() {
+                let sealed = OpenOptions::new().write(true).open(path)?;
+                #[cfg(test)]
+                crate::faults::hit("recovery.sealed")?;
+                sealed.sync_all()?;
+            }
+        }
+        if len != 0 {
+            Self::fsync_file(&file)?;
         }
         // A prior open or rollover may have failed after creating the
         // name. Retry the directory barrier even for an existing segment.
@@ -1633,11 +1646,13 @@ fn remove_stale_segment_parts(dir: &Path) {
 }
 
 pub(crate) fn sorted_segments(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
-    let mut paths: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "log"))
-        .collect();
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|x| x == "log") {
+            paths.push(path);
+        }
+    }
     paths.sort();
     Ok(paths)
 }
@@ -3019,6 +3034,45 @@ mod wal_sync_safety {
     fn rotate_once(wal: &mut JournalWriter) {
         for offset in 1..=40u64 {
             wal.append_entry(&entry(offset)).unwrap();
+        }
+    }
+
+    #[test]
+    fn recovery_must_sync_unconfirmed_bytes_before_reporting_durable() {
+        use crate::faults::{arm, consumed, Action};
+        for rotate in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let mut wal = open_bg(dir.path(), 4096);
+            wal.configure_group_commit(1 << 20);
+            if rotate {
+                wal.set_max_segment_bytes(1);
+            }
+            wal.append_entry(&entry(1)).unwrap();
+            assert_eq!(wal.sync_stats().synced_through, 0);
+            drop(wal);
+            // A different process can read the page cache. A successful
+            // scan alone cannot promote that data to a durable receipt.
+            arm(
+                if rotate {
+                    "recovery.sealed"
+                } else {
+                    "wal.sync"
+                },
+                Action::Io,
+            );
+            assert!(JournalWriter::open_or_create(dir.path(), [9; 16], 0, 1).is_err());
+            consumed();
+            let mut reopened = JournalWriter::open_or_create(dir.path(), [9; 16], 0, 1).unwrap();
+            assert_eq!(reopened.sync_stats().synced_through, 1);
+            reopened.append_entry(&entry(2)).unwrap();
+            reopened.sync().unwrap();
+            let mut seen = Vec::new();
+            scan_entries_after(dir.path(), 0, 2, |row| {
+                seen.push(row.offset);
+                true
+            })
+            .unwrap();
+            assert_eq!(seen, vec![1, 2]);
         }
     }
 
