@@ -1,6 +1,6 @@
 rank,phase,title,requires,guide,status
 1,F00,Pin the baseline and reconcile drift,,phases/F00.md,PASSED
-2,F01,Workspace and versioned contracts,F00,phases/F01.md,TODO
+2,F01,Workspace and versioned contracts,F00,phases/F01.md,PASSED
 3,F02,Durable inbox and checkpoint store,F01,phases/F02.md,TODO
 4,F03,Strict VOLTS writer,F01,phases/F03.md,TODO
 5,F04,Lossless VOLTS reader and snapshot cuts,F01,phases/F04.md,TODO
