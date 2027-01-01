@@ -1,6 +1,9 @@
 """Opt-in desk traces. All timestamps share the driver's monotonic nanosecond clock."""
 
 from math import ceil
+import os
+from pathlib import Path
+import struct
 
 PERIOD = 250_000_000
 
@@ -71,7 +74,15 @@ def scheduled_ages(start, end, paints, acks, symbols, extra, visible):
 def summarize(run, books, symbols, extra, visible):
     readers = [r for driver in run.receiver_stats for r in driver["readers"]]
     intervals, original, changed, replay, delivery, apply, wait, delay = ([] for _ in range(8))
-    lanes = [run.quote_acks[i::books] for i in range(books)]
+    trace = os.environ.get("VOLTS_DESK_TRACE")
+    exact = []
+    if trace and Path(trace).is_file():
+        raw = Path(trace).read_bytes()
+        if len(raw) % 8 == 0:
+            exact = [ns for ns, in struct.iter_unpack("<Q", raw)]
+    timeline = exact if trace else run.quote_acks
+    lanes = [timeline[i::books] for i in range(books)]
+    broker = []
     lower = []
     for reader in readers:
         acks = lanes[reader["user"] % books]
@@ -103,8 +114,11 @@ def summarize(run, books, symbols, extra, visible):
                 deadline = min(now, max(due, applied))
                 wait.append(deadline - applied)
                 delay.append(now - deadline)
-                if seq <= len(acks):
-                    lower.append(max(0, received - acks[seq - 1]))
+                index = (seq - 1) * books + reader["user"] % books
+                if index < len(run.quote_acks):
+                    lower.append(max(0, received - run.quote_acks[index]))
+                if index < len(exact):
+                    broker.append(received - exact[index])
         reader["intervals"] = distribution(gaps)
         reader["latePaints"] = late
         reader["missed"] = missed + (run.end - previous) // PERIOD
@@ -112,6 +126,7 @@ def summarize(run, books, symbols, extra, visible):
     return dict(
         scenario=run.args.measure, start=run.start, end=run.end, periodNs=PERIOD,
         readers=readers, quoteAckNs=run.quote_acks,
+        **(dict(quoteCommitNs=exact, commitToReceipt=distribution(broker)) if trace else {}),
         paintFields=["paintNs", "offset", "head", "changes"],
         changeFields=["seq", "sentNs", "receivedNs", "appliedNs", "legacy", "fresh"],
         intervals=distribution(intervals), missed=sum(r["missed"] for r in readers),

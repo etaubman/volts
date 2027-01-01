@@ -16,6 +16,8 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--ci", action="store_true")
+    parser.add_argument("--trace-commits", action="store_true",
+                        help="Require the disposable desk_probe.py binary")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True)
@@ -28,8 +30,11 @@ def main():
     files = []
 
     def run(seconds, arm, scenario):
-        wrapper = out / arm
+        path = out / f"{len(files):02}-{seconds}s-{arm}-{scenario or 'off'}.json"
+        wrapper = path.with_suffix(".sh") if args.trace_commits else out / arm
         prefix = [] if args.ci else ["taskset", "-c", "0-7"]
+        if args.trace_commits and scenario:
+            prefix += ["env", "VOLTS_DESK_TRACE=" + str(path.with_suffix(".bin"))]
         command = prefix + [str(binary)] + (["--dx-commit-wake"] if arm == "wake" else [])
         wrapper.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n')
         wrapper.chmod(0o700)
@@ -40,13 +45,17 @@ def main():
                    "--seed", "5031", "--max-mib", "3072"]
         if scenario:
             driver += ["--measure", scenario]
-        path = out / f"{len(files):02}-{seconds}s-{arm}-{scenario or 'off'}.json"
         files.append(str(path))
         print(path, flush=True)
+        env = os.environ.copy()
+        env.pop("VOLTS_DESK_TRACE", None)
+        if args.trace_commits and scenario:
+            env["VOLTS_DESK_TRACE"] = str(path.with_suffix(".bin"))
         with path.open("w") as stream:
-            result = subprocess.run(driver, stdout=stream)
+            result = subprocess.run(driver, stdout=stream, env=env)
         manifest["runs"].append(dict(command=shlex.join(driver), broker=shlex.join(command),
-                                     file=str(path), exit=result.returncode))
+                                     file=str(path), trace=env.get("VOLTS_DESK_TRACE"),
+                                     exit=result.returncode))
         (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
 
     if args.ci:
@@ -60,6 +69,11 @@ def main():
     scores = out / "scores.json"
     subprocess.run(["node", "scripts/paired-bench.mjs", "--rescore", "--out-json",
                     str(scores), *files], check=True)
+    if args.trace_commits:
+        for run in manifest["runs"]:
+            if run["trace"] and not json.loads(Path(run["file"]).read_text()).get(
+                    "measurement", {}).get("commitToReceipt", {}).get("samples"):
+                raise SystemExit(f"Missing commit trace for {run['file']}")
     if args.ci:
         rows = json.loads(scores.read_text())["results"][0]["rows"]
         for gate in ("changed-row-display-p99", "all-user-stricter-pooled-p99",

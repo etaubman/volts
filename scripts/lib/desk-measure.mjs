@@ -34,11 +34,20 @@ export function deskMeasurements(doc, score) {
     requireData(doc.socketsReady === users, "authenticated session count differs from reader count");
     return m.readers;
   }
-  function ages() {
-    const rs = readers();
+  function timeline() {
     requireData(m.quoteAckNs?.length === cfg.market * cfg.seconds &&
       m.quoteAckNs.length > 0 && m.quoteAckNs.every((v, i, xs) =>
         integer(v) && v >= m.start && (!i || v >= xs[i - 1])), "incomplete quote timeline");
+    if (!("quoteCommitNs" in m || "commitToReceipt" in m)) return m.quoteAckNs;
+    const commits = m.quoteCommitNs;
+    requireData(Array.isArray(commits) && commits.length === m.quoteAckNs.length &&
+      commits.every((t, i) => integer(t) && t >= m.start && t <= m.quoteAckNs[i] &&
+        (i < 40 || t >= commits[i - 40])), "incomplete or inconsistent broker commit trace");
+    return commits;
+  }
+  function ages() {
+    const rs = readers();
+    const eligibility = timeline();
     requireData(rs.every((r) => r.agesNs?.length === cfg.seconds * 4 &&
       r.agesNs.every(integer)), "missing scheduled samples");
     // Derive the first absent version independently of the driver's modular
@@ -60,7 +69,7 @@ export function deskMeasurements(doc, score) {
         }
         let q = head - 125;
         while (q % 125 < offset + 20 || q % 125 >= offset + 100) q++;
-        const receipt = m.quoteAckNs[q * books + r.user % books];
+        const receipt = eligibility[q * books + r.user % books];
         requireData(age === (receipt === undefined ? 0 : Math.max(0, tick - receipt)),
           "age differs from painted cut for reader " + r.user);
       }
@@ -72,18 +81,37 @@ export function deskMeasurements(doc, score) {
     rows.push(score("changed-row-display-p99", "version changes at paint", () => {
       requireData(doc.status === "reconciled", "incomplete screen run");
       const samples = [];
-      for (const r of readers()) {
+      const delivery = [];
+      const rs = readers();
+      timeline();
+      for (const r of rs) {
         for (const [now, , , changes] of r.paints) {
-          for (const [, sent, received, applied, , fresh] of changes) {
+          for (const [seq, sent, received, applied, , fresh] of changes) {
             requireData([sent, received, applied, now].every(integer) &&
               sent <= received && received <= applied && applied <= now, "invalid change clock");
+            if (m.quoteCommitNs) {
+              const commit = m.quoteCommitNs[(seq - 1) * 40 + r.user % 40];
+              requireData(integer(seq) && seq > 0 && sent <= commit && commit <= received,
+                "commit outside the delivery window");
+              if (fresh) delivery.push(received - commit);
+            }
             if (fresh) samples.push(now - sent);
           }
         }
       }
       requireData(samples.length === m.changed.samples && p99(samples) === m.changed.p99Ns,
         "changed samples disagree");
-      return tail(samples, 500000000);
+      const result = tail(samples, 500000000);
+      if (m.quoteCommitNs) {
+        const value = p99(delivery);
+        requireData(delivery.length === m.commitToReceipt?.samples &&
+          value === m.commitToReceipt.p99Ns, "delivery samples disagree");
+        result.measured += ", commit to receipt p99 " + value + " ns" +
+          (delivery.length < 10000 ? " (descriptive)" : "");
+      } else {
+        result.measured += ", exact delivery unavailable";
+      }
+      return result;
     }));
   }
   rows.push(score("all-user-stricter-pooled-p99", "all scheduled ticks", () => {

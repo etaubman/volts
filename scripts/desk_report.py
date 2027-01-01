@@ -17,8 +17,8 @@ def render(folder):
     print("For each duration the first two runs are A/A, followed by A/B and B/A.")
     print("The remaining runs compare instrumentation off/on and exercise drain scenarios.")
     print()
-    print("| Run | Legacy n | Legacy p99 | Repeated | Changed n | Changed p99 | Delivery lower p99 | Publish to receipt p99 | Apply p99 | Wait p99 | Late p99 | Paints in window | Interval p99 | Late paints | Missed |")
-    print("|" + "---|" * 15)
+    print("| Run | Legacy n | Legacy p99 | Repeated | Changed n | Changed p99 | Commit to receipt p99 | Delivery lower p99 | Publish to receipt p99 | Apply p99 | Wait p99 | Late p99 | Paints in window | Interval p99 | Late paints | Missed |")
+    print("|" + "---|" * 16)
     gates = []
     hashes = []
     for run, result in zip(manifest["runs"], results, strict=True):
@@ -32,7 +32,7 @@ def render(folder):
         fields = [path.stem, m.get("original", {}).get("samples", doc.get("display", {}).get("samples")),
                   m.get("original", {}).get("p99Ns"), m.get("replay", {}).get("samples"),
                   m.get("changed", {}).get("samples")]
-        for name in ("changed", "commitToReceiptLower", "publishToReceipt", "receiptToApply",
+        for name in ("changed", "commitToReceipt", "commitToReceiptLower", "publishToReceipt", "receiptToApply",
                      "applyToTick", "late"):
             fields.append(m.get(name, {}).get("p99Ns"))
         fields.extend([m.get("intervals", {}).get("samples"), m.get("intervals", {}).get("p99Ns"),
