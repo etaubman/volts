@@ -62,6 +62,11 @@ function natural(value: unknown, max: number): number {
   return value;
 }
 
+/** Rank bounds apply to the committed window, not each intermediate staging image. */
+function stagingRank(value: unknown, finalCount: number): number {
+  return natural(value, Math.max(finalCount - 1, 0));
+}
+
 function cutOf(raw: unknown, topic: string): ViewBatchCut {
   const cut = object(raw);
   if (cut.topic !== topic || cut.partition !== "0") throw new Error("Wrong cut");
@@ -237,7 +242,7 @@ export class ViewBatchReducer {
         key,
         version,
         data: object(item.data),
-        rank: natural(item.rank, 4095),
+        rank: stagingRank(item.rank, staging.count),
       });
     }
     for (const raw of frame.moves) {
@@ -246,7 +251,7 @@ export class ViewBatchReducer {
       touch(key);
       const entry = staging.rows.get(key);
       if (!entry) throw new Error("Missing ranked key");
-      staging.rows.set(key, { ...entry, rank: natural(raw[1], Math.max(staging.rows.size - 1, 0)) });
+      staging.rows.set(key, { ...entry, rank: stagingRank(raw[1], staging.count) });
     }
 
     staging.nextPart += 1;
