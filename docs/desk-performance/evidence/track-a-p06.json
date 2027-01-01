@@ -1,0 +1,558 @@
+{
+  "format": "track-a-paced-v1",
+  "command": [
+    "C:\\Python312\\python.exe",
+    "-B",
+    "scripts/desk_track_a_pair.py",
+    "--binary",
+    "target/release/volts-broker.exe",
+    "--mode",
+    "journal",
+    "--rate",
+    "1280",
+    "--seconds",
+    "30",
+    "--rounds",
+    "5",
+    "--noise",
+    "2",
+    "--out",
+    "docs/desk-performance/evidence/track-a-p06.json"
+  ],
+  "host": "Windows-11-10.0.26300-SP0",
+  "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+  "cpus": 32,
+  "python": "3.12.6",
+  "websockets": "16.0",
+  "psutil": "6.1.1",
+  "revision": "5bdc42f79ec4c6e115d89fb9615b82afc933246e",
+  "binary_sha256": "647b0681366c23f7f99739925b3af6a7ec4cc6bb2a95f92f4a65a613fd98b533",
+  "mode": "journal",
+  "seconds": 30,
+  "rate": 1280,
+  "burst": 128,
+  "publishers": 2,
+  "rounds": 5,
+  "noise": [
+    {
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "control": {
+        "enabled": false,
+        "acks": 38400,
+        "elapsed_s": 30.000047700013965,
+        "offered_per_s": 1280,
+        "cpu_s": 8.203125,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 3645.5959000159055,
+            "last_ack_s": 29.83207180001773,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 3656.4681000309065,
+            "last_ack_s": 29.834820999996737,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 3656.4681000309065,
+        "warmup": 160,
+        "rss_bytes": 23642112,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      },
+      "candidate": {
+        "enabled": false,
+        "acks": 38400,
+        "elapsed_s": 30.000038400059566,
+        "offered_per_s": 1280,
+        "cpu_s": 8.515625,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19196,
+              "DURABLE": 4
+            },
+            "p99_ms": 4623.48850001581,
+            "last_ack_s": 29.815787700004876,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19198,
+              "DURABLE": 2
+            },
+            "p99_ms": 4623.47609992139,
+            "last_ack_s": 29.818334100069478,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 4623.48850001581,
+        "warmup": 160,
+        "rss_bytes": 25911296,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      }
+    },
+    {
+      "order": [
+        "candidate",
+        "control"
+      ],
+      "candidate": {
+        "enabled": false,
+        "acks": 38400,
+        "elapsed_s": 30.000015700003132,
+        "offered_per_s": 1280,
+        "cpu_s": 8.78125,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 3986.2821999704465,
+            "last_ack_s": 29.83071749994997,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 3986.0974999610335,
+            "last_ack_s": 29.832779899938032,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 3986.2821999704465,
+        "warmup": 160,
+        "rss_bytes": 30453760,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      },
+      "control": {
+        "enabled": false,
+        "acks": 38400,
+        "elapsed_s": 30.000010899966583,
+        "offered_per_s": 1280,
+        "cpu_s": 7.34375,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 348.9470999920741,
+            "last_ack_s": 29.834980099927634,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 348.9672999130562,
+            "last_ack_s": 29.838573399931192,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 348.9672999130562,
+        "warmup": 160,
+        "rss_bytes": 25677824,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "control": {
+        "enabled": false,
+        "acks": 0,
+        "error": "TimeoutError()",
+        "log": "outs=0 protobuf=false mixed=false native_binds=false\n2027-01-01T18:51:07.132778Z  INFO volts_broker::server: websocket listening on ws://127.0.0.1:49471\n2027-01-01T18:51:07.133027Z  INFO volts_broker::server: admin listening on 127.0.0.1:49472\n2027-01-01T18:52:08.698692Z DEBUG tungstenite::protocol: Received close frame: Some(CloseFrame { code: Normal, reason: \"\" })    \n2027-01-01T18:52:08.699087Z DEBUG tungstenite::protocol: Replying to close with Frame { header: FrameHeader { is_final: true, rsv1: false, rsv2: false, rsv3: false, opcode: Control(Close), mask: None }, payload: [3, 232] }    \n"
+      },
+      "candidate": {
+        "enabled": true,
+        "acks": 38400,
+        "elapsed_s": 30.00000719993841,
+        "offered_per_s": 1280,
+        "cpu_s": 4.28125,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19196,
+              "DURABLE": 4
+            },
+            "p99_ms": 299.693499924615,
+            "last_ack_s": 29.804719799896702,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19197,
+              "DURABLE": 3
+            },
+            "p99_ms": 299.28739997558296,
+            "last_ack_s": 29.80716919992119,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 299.693499924615,
+        "warmup": 160,
+        "rss_bytes": 51306496,
+        "gather": {
+          "ownerRuns": 16876,
+          "readyItems": 38560,
+          "sameTopicRepeats": 21684,
+          "uniqueTopics": 40
+        }
+      }
+    },
+    {
+      "order": [
+        "candidate",
+        "control"
+      ],
+      "candidate": {
+        "enabled": true,
+        "acks": 38400,
+        "elapsed_s": 30.000009699957445,
+        "offered_per_s": 1280,
+        "cpu_s": 3.765625,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 1022.5027999840677,
+            "last_ack_s": 29.859711299999617,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 938.7504999758676,
+            "last_ack_s": 29.86196759995073,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 1022.5027999840677,
+        "warmup": 160,
+        "rss_bytes": 27021312,
+        "gather": {
+          "ownerRuns": 16351,
+          "readyItems": 38560,
+          "sameTopicRepeats": 22209,
+          "uniqueTopics": 40
+        }
+      },
+      "control": {
+        "enabled": false,
+        "acks": 0,
+        "error": "ExceptionGroup('unhandled errors in a TaskGroup', [ConnectionClosedError(None, Close(code=<CloseCode.INTERNAL_ERROR: 1011>, reason='keepalive ping timeout'), None)])",
+        "log": "_requested=false placement_pin_attempts=0 placement_pin_successes=0 placement_pin_failures=0\n2027-01-01T18:53:15.824171Z  INFO volts_broker::startup: Volts broker starting \u2014 WebSocket /v1/ws, admin health at /healthz and /readyz ws=127.0.0.1:63212 admin=127.0.0.1:63213 generation=g1 profile=Dev mode=\"durable single-node\" codec_registry=false native_layouts=0 protobuf=false mixed=false native_binds=false\n2027-01-01T18:53:15.922841Z  INFO volts_broker::server: admin listening on 127.0.0.1:63213\n2027-01-01T18:53:15.935374Z  INFO volts_broker::server: websocket listening on ws://127.0.0.1:63212\n"
+      }
+    },
+    {
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "control": {
+        "enabled": false,
+        "acks": 38400,
+        "elapsed_s": 30.2950273999013,
+        "offered_per_s": 1280,
+        "cpu_s": 9.09375,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 18842,
+            "levels": {
+              "WRITTEN": 19192,
+              "DURABLE": 8
+            },
+            "p99_ms": 11449.36880003661,
+            "last_ack_s": 30.288240099907853,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 18802,
+            "levels": {
+              "WRITTEN": 19190,
+              "DURABLE": 10
+            },
+            "p99_ms": 11482.8845000593,
+            "last_ack_s": 30.294301599962637,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 11482.8845000593,
+        "warmup": 160,
+        "rss_bytes": 31457280,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      },
+      "candidate": {
+        "enabled": true,
+        "acks": 38400,
+        "elapsed_s": 30.00000540004112,
+        "offered_per_s": 1280,
+        "cpu_s": 4.046875,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 119.60380000527948,
+            "last_ack_s": 29.807204500073567,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19199,
+              "DURABLE": 1
+            },
+            "p99_ms": 151.454700040631,
+            "last_ack_s": 29.810555799980648,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 151.454700040631,
+        "warmup": 160,
+        "rss_bytes": 49975296,
+        "gather": {
+          "ownerRuns": 14910,
+          "readyItems": 38560,
+          "sameTopicRepeats": 23650,
+          "uniqueTopics": 40
+        }
+      }
+    },
+    {
+      "order": [
+        "candidate",
+        "control"
+      ],
+      "candidate": {
+        "enabled": true,
+        "acks": 38400,
+        "elapsed_s": 30.000009900075383,
+        "offered_per_s": 1280,
+        "cpu_s": 2.796875,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 103.37450006045401,
+            "last_ack_s": 29.805233500082977,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 102.81610011588782,
+            "last_ack_s": 29.807186900055967,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 103.37450006045401,
+        "warmup": 160,
+        "rss_bytes": 49594368,
+        "gather": {
+          "ownerRuns": 12408,
+          "readyItems": 38560,
+          "sameTopicRepeats": 26152,
+          "uniqueTopics": 40
+        }
+      },
+      "control": {
+        "enabled": false,
+        "acks": 38400,
+        "elapsed_s": 30.613112399936654,
+        "offered_per_s": 1280,
+        "cpu_s": 7.671875,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 18920,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 3752.3214999819174,
+            "last_ack_s": 30.61204309994355,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 18920,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 3752.3029999574646,
+            "last_ack_s": 30.610796900000423,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 3752.3214999819174,
+        "warmup": 160,
+        "rss_bytes": 43847680,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      }
+    },
+    {
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "control": {
+        "enabled": false,
+        "acks": 38400,
+        "elapsed_s": 30.450146000017412,
+        "offered_per_s": 1280,
+        "cpu_s": 7.21875,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 18512,
+            "levels": {
+              "WRITTEN": 19199,
+              "DURABLE": 1
+            },
+            "p99_ms": 1203.251100028865,
+            "last_ack_s": 30.448030999978073,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 18552,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 1137.5267999246716,
+            "last_ack_s": 30.36892210005317,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 1203.251100028865,
+        "warmup": 160,
+        "rss_bytes": 46014464,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      },
+      "candidate": {
+        "enabled": true,
+        "acks": 38400,
+        "elapsed_s": 30.000005900044926,
+        "offered_per_s": 1280,
+        "cpu_s": 2.609375,
+        "lanes": [
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 40.41100002359599,
+            "last_ack_s": 29.80609710002318,
+            "sent_in_window": 19200
+          },
+          {
+            "acks": 19200,
+            "in_window": 19200,
+            "levels": {
+              "WRITTEN": 19200
+            },
+            "p99_ms": 40.79210013151169,
+            "last_ack_s": 29.80847100005485,
+            "sent_in_window": 19200
+          }
+        ],
+        "p99_ms": 40.79210013151169,
+        "warmup": 160,
+        "rss_bytes": 50368512,
+        "gather": {
+          "ownerRuns": 12730,
+          "readyItems": 38560,
+          "sameTopicRepeats": 25830,
+          "uniqueTopics": 40
+        }
+      }
+    }
+  ]
+}

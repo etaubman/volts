@@ -1,6 +1,6 @@
 # P01 opt-in behavior and observability
 
-Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision does not advertise a new Desk Performance capability, even when its switch is on. A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames. P10 withholds `dx_view_batch_v1` until the batch sender and a real client agree.
+Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. With `--multi-topic-publish` on, eligible publishers can [opt in to independent owner lanes](results-ledger.md#track-a-results). A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames. P10 withholds `dx_view_batch_v1` until the batch sender and a real client agree.
 
 ## Flag validation
 
@@ -29,7 +29,7 @@ Declared capability is separate from per-request activation. P04 advertises `dx_
 | declined offer | omitted from `extensions` |
 | switch off | omitted even if the client offers the name |
 
-A request that sets `independentTopics: true` without a positive negotiation returns `UNSUPPORTED_CAPABILITY` and does not apply the write. After negotiation, P04 accepts the declaration on an eligible volatile publisher session. `delivery: "latest"` still returns `UNSUPPORTED_CAPABILITY`. There is no hidden fallback.
+A request that sets `independentTopics: true` without a positive negotiation returns `UNSUPPORTED_CAPABILITY` and does not apply the write. After negotiation, eligible volatile and [advisory journal](p06-journal-receipts.md) publishers can use the declaration. `delivery: "latest"` still returns `UNSUPPORTED_CAPABILITY`. There is no hidden fallback.
 
 ## Diagnostics and metrics
 
