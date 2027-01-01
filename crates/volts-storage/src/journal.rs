@@ -3000,6 +3000,22 @@ mod wal_sync_safety {
     }
 
     #[test]
+    fn inline_sync_restores_retired_on_fsync_failure_and_fences() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 256);
+        rotate_once(&mut wal);
+        wal.set_background_sync(false);
+        assert!(wal.test_retired_segment_count() >= 1);
+        let synced_before = wal.sync_stats().synced_through;
+        crate::faults::arm("wal.sync", crate::faults::Action::Io);
+        assert!(matches!(wal.sync(), Err(JournalError::Io(_))));
+        crate::faults::consumed();
+        assert!(wal.test_retired_segment_count() >= 1);
+        assert!(wal.sync_stats().fenced.is_some());
+        assert_eq!(wal.sync_stats().synced_through, synced_before);
+    }
+
+    #[test]
     fn injected_sync_and_clone_errors_stay_on_the_arming_thread() {
         for site in ["wal.sync", "wal.clone"] {
             let dir = TempDir::new().unwrap();
@@ -3023,22 +3039,6 @@ mod wal_sync_safety {
             assert!(matches!(result, Err(JournalError::Io(_))));
             crate::faults::consumed();
         }
-    }
-
-    #[test]
-    fn inline_sync_restores_retired_on_fsync_failure_and_fences() {
-        let dir = TempDir::new().unwrap();
-        let mut wal = open_bg(dir.path(), 256);
-        rotate_once(&mut wal);
-        wal.set_background_sync(false);
-        assert!(wal.test_retired_segment_count() >= 1);
-        let synced_before = wal.sync_stats().synced_through;
-        crate::faults::arm("wal.sync", crate::faults::Action::Io);
-        assert!(matches!(wal.sync(), Err(JournalError::Io(_))));
-        crate::faults::consumed();
-        assert!(wal.test_retired_segment_count() >= 1);
-        assert!(wal.sync_stats().fenced.is_some());
-        assert_eq!(wal.sync_stats().synced_through, synced_before);
     }
 
     #[test]
