@@ -81,7 +81,7 @@ export class GridSubscriptions {
     const { sid, where } = slot;
     this.awaiting = sid;
     void this.session.send({
-      op: "SUBSCRIBE", rid: sid, sid, where, topic: this.topic, mode: "snapshot_live",
+      op: "SUBSCRIBE", rid: sid, sid, where: where || undefined, topic: this.topic, mode: "snapshot_live",
     }).then(reply => {
       if (this.disposed) return;
       if (reply.op !== "ERROR" &&

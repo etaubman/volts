@@ -266,6 +266,20 @@
               </label>
               <button type="button" id="reconnect" class="btn-sm">Reconnect</button>
             </div>
+            <div class="watch-panel">
+              <div class="watch-toolbar">
+                <label>Shell stream
+                  <select id="watch-mode">
+                    <option value="snapshot">Snapshot only</option>
+                    <option value="follow">Snapshot + follow</option>
+                    <option value="resume">Resume + follow</option>
+                  </select>
+                </label>
+                <button type="button" class="btn-sm" id="watch-copy" disabled>Copy command</button>
+              </div>
+              <textarea id="watch-command" rows="2" readonly aria-label="POSIX shell command for the accepted source"></textarea>
+              <span id="watch-note"></span>
+            </div>
             <div class="tape-wrap dense-scroll">
               <table class="dense-table kbd-table" id="tape-table" aria-label="Live event tape">
                 <thead>

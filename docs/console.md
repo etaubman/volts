@@ -78,6 +78,22 @@ The inspector shows each observation's position, subscription epoch and row vers
 **Copy diff** copies only changed top-level fields and identifying metadata. An absent side is omitted from JSON. An explicit null remains null. One pair per tab is limited to 1 MiB of serialized images. Partial frames are ineligible. A subscription switch, disconnect or loss of access clears the pin.
 
 
+## Stream the accepted topic into a shell
+
+In **Live Stream & SOW**, choose **Snapshot only**, **Snapshot + follow** or **Resume + follow**. **Copy command** uses the connected endpoint, topic and accepted broker filter. Draft previews and local searches are excluded. Check that your shell can reach the displayed address. A loopback URL refers to the machine running the command.
+
+Build with `cargo build --locked -p volts-cli --bin volts` and put the binary on PATH. The command opens one new application session using `VOLTS_TOKEN` if set. For example, in a POSIX shell run
+
+```sh
+volts --endpoint ws://127.0.0.1:9000/v1/ws --format jsonl watch events --stream --snapshot-only
+```
+
+Each line has `version: 1` and a `frame`. The first frame identifies the source. Apply the initial batch at `SNAPSHOT_END` or `REPLAY_END`. Positions are decimal strings. Initialization is validated before output, bounded by `--max-pages` (4096 row batches or replay events) and `--max-bytes` (16 MiB by default). The byte limit also bounds each live frame.
+
+For resume, supply `--follow --resume processed.json`. Save a JSON object containing `version` equal to 1, the exact `source` object from the first frame and an `offset` string through which your consumer has processed the data. A successful pipe write proves no downstream processing. Mismatched sources or expired history require reconciliation.
+
+Use `--follow --changes 10` to finish after ten live changes. Check for a final `END` with status `complete` and exit 0. A missing end or nonzero exit means incomplete output. Diagnostics go to stderr. Denial exits 3, connection or deadline failure 6, stale history 7, output failure 9 and budget exhaustion 10. The generated command sets a five-minute deadline. A blocking stdout write may delay cancellation until the reader drains or closes.
+
 ## Check an SDK recipe
 
 In **Demo & Load**, select a language and recipe, then **Copy check**. Run the command from the checkout on Linux using Bash 5 and GNU coreutils. Paste its JSON output into the report box to see the first failure, exit code, remedy, tool timings and dependency hints. The browser reads the pasted report locally. It cannot inspect your machine directly.

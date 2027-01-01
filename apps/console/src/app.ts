@@ -10,6 +10,7 @@ import {
 import { GridSubscriptions } from "./subscriptions.js";
 import { OrderPin, observeOrder, renderComparison, type Observation } from "./order_pin.js";
 import { wireRecipes } from "./recipe.js";
+import { wireWatch } from "./watch.js";
 import StoreWorker from "./worker?worker";
 import { brokerConfig } from "./config.js";
 import { BatchedFlush } from "./batch.js";
@@ -232,6 +233,7 @@ export function bootConsole(): void {
   );
   let sow = new SnapshotEpoch();
   const subscriptionNotice = document.getElementById("subscription-notice")!;
+  const updateWatch = wireWatch();
   const previewButton = document.querySelector<HTMLButtonElement>("#filter-preview")!;
   const applyButton = document.querySelector<HTMLButtonElement>("#filter-apply")!;
   const cancelButton = document.querySelector<HTMLButtonElement>("#filter-cancel")!;
@@ -2047,6 +2049,7 @@ export function bootConsole(): void {
   }
 
   function showSubscription(message: string): void {
+    updateWatch(subscriptions?.active ? wsUrl : "", activeTopic, acceptedFilter);
     const candidate = subscriptions?.pending;
     const ready = !!candidate?.preview && candidate.grid.isComplete();
     applyButton.disabled = !ready || livePaused;

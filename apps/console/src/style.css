@@ -1892,3 +1892,25 @@ textarea:focus-visible {
 
 #recipe-command { flex: 1 1 18rem; margin: 0; resize: none; }
 .recipe-line { align-items: center; }
+
+#panel-live { overflow-y: auto; }
+.watch-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+  padding: 0.6rem;
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  border-radius: 6px;
+  font-size: var(--fs);
+  color: var(--muted);
+}
+.watch-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; color: var(--fg); }
+.watch-toolbar select { margin-left: 0.4rem; }
+#watch-command { resize: vertical; min-height: 3rem; padding: 0.4rem; color: var(--accent); }
+.watch-panel :focus-visible { outline: 2px solid var(--accent); }
+@media (max-width: 600px) { #watch-command { min-height: 6rem; } }
+
+#tape-table { min-width: 760px; }
+#tape-table th:nth-child(2) { width: 9rem; }
+#tape-table th:nth-child(6) { width: 4rem; }

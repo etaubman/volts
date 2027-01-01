@@ -271,6 +271,26 @@ describe("Operations Console", () => {
     expect(peer.sent).toHaveLength(2);
   });
 
+  it("builds shell commands only from the complete working subscription", async () => {
+    const peer = await start();
+    const command = el<HTMLTextAreaElement>("#watch-command");
+    expect(command.value).toBe("");
+    peer.receive({ op: "SNAPSHOT_BEGIN", sid: "console-1", epoch: 1 });
+    peer.receive({ op: "SNAPSHOT_END", sid: "console-1", epoch: 1 });
+    input("#filter-expr", "draft");
+    input("#watch-mode", "follow", "change");
+    expect(command.value).toContain("td.orders");
+    expect(command.value).toContain("WORKING");
+    expect(command.value).not.toContain("draft");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    el("#watch-copy").click();
+    expect(writeText).toHaveBeenCalledWith(command.value);
+    peer.close();
+    await tick();
+    expect(command.value).toBe("");
+  });
+
   it("ignores messages and delayed closes from replaced sessions and reconnects on a real close", async () => {
     const old = await start();
     input("#topic-select", "orders", "change");
@@ -475,7 +495,8 @@ describe("Operations Console", () => {
     expect(peer.sent.at(-1)).toMatchObject({ where: "/status = 'NEW'" });
     input("#sow-grid-search", "nonexistent");
     el('[data-console-action="reset-sow-filter"]').click();
-    expect(peer.sent.at(-1)).toMatchObject({ where: "" });
+    expect(peer.sent.at(-1)).toMatchObject({ op: "SUBSCRIBE" });
+    expect(peer.sent.at(-1)).not.toHaveProperty("where");
     expect(el<HTMLInputElement>("#sow-grid-search").value).toBe("");
   });
 
