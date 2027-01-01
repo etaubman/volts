@@ -16,3 +16,13 @@ python3 -B scripts/connect/f00_verify.py \
 ```
 
 `f00_verify.py` fails when the broker commit or stress-client hash no longer matches the report, and when a capability is marked enabled without transcript evidence. See [the F00 baseline](../../docs/connect/baseline.md).
+
+F01 contract checks:
+
+```sh
+cargo test --manifest-path connect/Cargo.toml --workspace --locked
+cargo run --manifest-path connect/Cargo.toml --locked -p connect-cli -- validate connect/fixtures/kafka_inbound.json
+```
+
+See [the F01 contract notes](../../docs/connect/contracts.md).
+

@@ -1,0 +1,18 @@
+{
+  "id": "P00-T4",
+  "cut": {
+    "topic": "events",
+    "seedKeys": [
+      "A",
+      "B",
+      "C"
+    ],
+    "rankedLimit": 2,
+    "rankedOrder": [
+      "B",
+      "A"
+    ]
+  },
+  "exactAccepted": "ACCEPTED",
+  "rankedAccepted": "ACCEPTED"
+}

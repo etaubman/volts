@@ -30,10 +30,12 @@ pub mod bookmarks;
 pub mod chaos_inject;
 mod checkpoint_policy;
 mod cluster;
+pub mod commit_signal;
 mod config;
 mod conflation;
 mod defaults;
 pub mod demo;
+pub mod desk_performance;
 mod disk_stats_cache;
 mod doc;
 mod durable_lane;
@@ -94,8 +96,10 @@ pub use conformance_v03::verify_v03;
 
 pub use checkpoint_policy::CheckpointPolicy;
 pub use cluster::{acquire_data_dir_lock, ClusterConfig, ClusterLeadership, LeaderRecord};
+pub use commit_signal::{CommitHead, CommitSignalStats, CommitWakeReceiver};
 pub use config::BrokerConfig;
 pub use demo::DemoConfig;
+pub use desk_performance::DeskPerformanceConfig;
 pub use disk_stats_cache::{DiskStatsCache, DiskStatsSnapshot};
 pub use engine::{
     Bookmark, ConflationOptions, Engine, PendingFrame, ReplayCursor, ReplayPage, SharedEngine,

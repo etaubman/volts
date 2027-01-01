@@ -1,0 +1,11 @@
+[package]
+name = "connect-volts-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VOLTS Connect dedicated JSON session types"
+publish = false
+
+[dependencies]
+connect-contract = { workspace = true }
+volts-protocol = { workspace = true }

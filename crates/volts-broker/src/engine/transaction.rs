@@ -295,10 +295,13 @@ impl Engine {
         // uses the same infallible index and delivery path as ordinary commits.
         self.transaction_spans
             .insert(end, (base + 1, Arc::from(tx.id.as_str())));
+        self.commit_wake.begin_transaction();
         for decision in decisions {
             self.payloads.remove(&decision.key);
             self.install_decision(decision, None);
         }
+        self.commit_wake
+            .end_transaction(&self.generation, self.committed_offset());
         self.producers
             .record(&tx.producer, tx.sequence, end, last_key, &tx.digest);
         let mut result = tx.result(end, false);

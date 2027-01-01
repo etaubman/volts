@@ -1,0 +1,121 @@
+{
+  "ratifiedAt": "2026-12-31T23:34:00Z",
+  "ratifiedBy": "Ethan Taubman",
+  "decision": "Approve the thresholds as proposed.",
+  "frozen": true,
+  "note": "Do not edit these values after a result. P00 baseline numbers were recorded before ratification and were not judged against these thresholds.",
+  "thresholds": [
+    {
+      "id": "A-benefit",
+      "threshold": "A benefit",
+      "value": ">=15% more sustainable correctly acknowledged writes/s at the same latency ceiling, or >=20% less broker CPU per million writes at a fixed fully driven rate",
+      "measures": "Track A multi-topic publish gain vs control",
+      "source": "testing/01_Regression_and_benchmarks.md, Proposed incremental targets to freeze before measurement"
+    },
+    {
+      "id": "A-guardrail",
+      "threshold": "A guardrail",
+      "value": "p99 ACK <=1.05x control at fixed matched load; per-topic FIFO, strict fallback and serial default unchanged",
+      "measures": "Track A latency and ordering",
+      "source": "testing/01_Regression_and_benchmarks.md, Proposed incremental targets to freeze before measurement"
+    },
+    {
+      "id": "B-benefit",
+      "threshold": "B benefit",
+      "value": ">=75% lower p99 commit-to-worker-start on sparse DX streams; no polling-dependent residual backlog",
+      "measures": "Track B commit-wake gain",
+      "source": "testing/01_Regression_and_benchmarks.md, Proposed incremental targets to freeze before measurement"
+    },
+    {
+      "id": "B-guardrail",
+      "threshold": "B guardrail",
+      "value": "no missed last write, busy spin or interior transaction cut; p99 regression <=5% on protected mixed streams",
+      "measures": "Track B protected-path cost",
+      "source": "testing/01_Regression_and_benchmarks.md, Proposed incremental targets to freeze before measurement"
+    },
+    {
+      "id": "C-benefit",
+      "threshold": "C benefit",
+      "value": ">=90% fewer market application messages and >=50% fewer projected row constructions vs fully driven exact streams",
+      "measures": "Track C conflation/batch gain",
+      "source": "testing/01_Regression_and_benchmarks.md, Proposed incremental targets to freeze before measurement"
+    },
+    {
+      "id": "C-guardrail",
+      "threshold": "C guardrail",
+      "value": "exact protected trace; <=500 ms model freshness; zero partial windows",
+      "measures": "Track C correctness and freshness",
+      "source": "testing/01_Regression_and_benchmarks.md, Proposed incremental targets to freeze before measurement"
+    },
+    {
+      "id": "D-benefit",
+      "threshold": "D benefit",
+      "value": ">=80% fewer predicate evaluations and >=20% lower broker CPU at identical output semantics",
+      "measures": "Track D shared-plan gain",
+      "source": "testing/01_Regression_and_benchmarks.md, Proposed incremental targets to freeze before measurement"
+    },
+    {
+      "id": "D-guardrail",
+      "threshold": "D guardrail",
+      "value": "no private result divergence; unique-plan workload within 5% CPU and p99, or sharing disabled for that class",
+      "measures": "Track D isolation",
+      "source": "testing/01_Regression_and_benchmarks.md, Proposed incremental targets to freeze before measurement"
+    },
+    {
+      "id": "changed-row-display-p99",
+      "threshold": "Changed-row display p99",
+      "value": "<=500 ms",
+      "measures": "Original T1 changed-only freshness",
+      "source": "testing/02_Desk_protocol.md, Procedure step 5"
+    },
+    {
+      "id": "all-user-stricter-pooled-p99",
+      "threshold": "All-user stricter pooled p99",
+      "value": "<=500 ms",
+      "measures": "All-sample display age, including frozen screens",
+      "source": "testing/02_Desk_protocol.md, Procedure step 5"
+    },
+    {
+      "id": "healthy-reader-steady-age",
+      "threshold": "Healthy-reader steady age",
+      "value": "<=500 ms per healthy reader during steady periods",
+      "measures": "Steady-state freshness excluding impaired readers",
+      "source": "testing/02_Desk_protocol.md, Procedure step 5"
+    },
+    {
+      "id": "repair-p99",
+      "threshold": "Repair p99",
+      "value": "<=5 s from network resume to validated live image under retained history",
+      "measures": "Planned reconnect repair",
+      "source": "testing/02_Desk_protocol.md, Procedure step 6"
+    },
+    {
+      "id": "drain",
+      "threshold": "Drain",
+      "value": "all clients reconciled within the declared 30 s drain in D1/D2/D4",
+      "measures": "End-of-run recovery",
+      "source": "testing/02_Desk_protocol.md, Procedure step 6"
+    },
+    {
+      "id": "rate-gate",
+      "threshold": "Rate gate",
+      "value": "generator >=95% of requested rate; exact total ACK count per lane",
+      "measures": "Offered vs achieved load",
+      "source": "testing/02_Desk_protocol.md, Procedure step 3"
+    },
+    {
+      "id": "sustained-70k",
+      "threshold": "Sustained 70k/s claim",
+      "value": "each lane >=99% over the measured interval and no increasing debt",
+      "measures": "Sustained-rate qualification",
+      "source": "testing/02_Desk_protocol.md, Procedure step 3"
+    },
+    {
+      "id": "broker-memory-cap",
+      "threshold": "Broker memory cap",
+      "value": "3072 MiB",
+      "measures": "T1 --max-mib screen",
+      "source": "testing/02_Desk_protocol.md, Procedure step 6"
+    }
+  ]
+}

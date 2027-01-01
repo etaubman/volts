@@ -1,0 +1,50 @@
+# P01 opt-in behavior and observability
+
+Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision does not advertise a new Desk Performance capability, even when its switch is on. A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames.
+
+## Flag validation
+
+| Switch | Default | Requires | Inactive behavior |
+| --- | --- | --- | --- |
+| `--multi-topic-publish` | off | none | Serial publish runs stay in force. |
+| `--dx-commit-wake` | off | none | DX streams keep the 20 ms poll. P07 publishes a complete-cut signal; workers still poll until P08. |
+| `--dx-view-batches` | off | `--dx-commit-wake` | Exact query delivery stays in force. |
+| `--dx-share-plans` | off | `--dx-commit-wake` | Each live query keeps a private evaluator. |
+| `--dx-plan-shadow` | off | `--dx-share-plans` | No shadow comparison runs. |
+
+Startup rejects `--dx-view-batches` or `--dx-share-plans` without `--dx-commit-wake`, and `--dx-plan-shadow` without `--dx-share-plans`.
+
+## Negotiation matrix
+
+Declared capability is separate from per-request activation. In this revision no new Desk Performance capability is declared.
+
+| HELLO | WELCOME |
+| --- | --- |
+| no offer | no `extensions` object |
+| new capability without `dx_extensions_v1` | no `extensions` object; legacy echo is not proof |
+| echo only | same as root missing |
+| root plus new capability name, switch on | new capability omitted; mode is not implemented |
+| unknown version | omitted from `extensions` |
+| declined offer | omitted from `extensions` |
+| switch off | omitted even if the client offers the name |
+
+A request that sets `independentTopics: true` or `delivery: "latest"` returns `UNSUPPORTED_CAPABILITY` and does not apply the write or subscription. There is no hidden fallback.
+
+## Diagnostics and metrics
+
+Protected `GET /admin/v1/diagnostics` now includes `deskPerformance` with requested switches, effective switches, fallback reasons and pilot bounds: 64 topic buckets, 8 dispatch lanes, 256 result slots, 4 MiB DX session bytes, 4 MiB or 256 revisions of shared history.
+
+`deskTrace` reports whether `VOLTS_DESK_TRACE=on`. When tracing is off, publish and live samples only increment inactive counters.
+
+## Trace schema
+
+| Sample | Identity | Incomplete cancel |
+| --- | --- | --- |
+| Publish | `connId` plus session `ordinal` | `complete: false`, same `connId` |
+| Live | topic `generation` plus `cursor` | omitted until a later phase records cancel |
+
+A reused `rid` on another connection cannot join these samples because the identity is connection plus ordinal, not `rid`.
+
+## Switch-off tests
+
+`crates/volts-broker/tests/desk_performance_p01.rs` covers default publish, enabled-idle publish, unnegotiated rejection, the negotiation matrix, diagnostics, and the rule that enabled switches advertise no new Desk Performance capability.
