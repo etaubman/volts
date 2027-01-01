@@ -47,14 +47,14 @@ def inventory(directory):
 
 @contextmanager
 def broker(binary, out, name, data, *, read_only=False, fault=None, auth=None,
-           layout=LAYOUT, refusal=None, trace=None, enable_protobuf=True,
+           manifest=MANIFEST, layout=LAYOUT, refusal=None, trace=None, enable_protobuf=True,
            create=False, no_bind=False, checkpoint_every=70, segment_bytes=4096):
     with socket.socket() as ws, socket.socket() as admin:
         ws.bind(("127.0.0.1", 0))
         admin.bind(("127.0.0.1", 0))
         port, other = ws.getsockname()[1], admin.getsockname()[1]
     cmd = [binary, "--ws-bind", f"127.0.0.1:{port}", "--admin-bind", f"127.0.0.1:{other}",
-           "--codec-registry", "--native-mixed", "--topic-manifest", MANIFEST,
+           "--codec-registry", "--native-mixed", "--topic-manifest", manifest,
            "--codec-layout", layout, "--native-data-dir", data,
            "--checkpoint-every-commits", str(checkpoint_every), "--checkpoint-interval-secs", "0"]
     if create:

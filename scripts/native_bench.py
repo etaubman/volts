@@ -104,8 +104,11 @@ def audit(plan, observed, stats):
 def distribution(times):
     values = sorted(times)
     result = {"count": len(values)}
-    for pct in (50, 95, 99, 100):
+    for pct in (50, 90, 95, 99, 100):
         result[f"p{pct}Ns"] = values[(len(values) * pct + 99) // 100 - 1]
+    result["p999Ns"] = values[(len(values) * 999 + 999) // 1000 - 1]
+    for micros in (150, 400):
+        result[f"over{micros}us"] = sum(t > micros * 1000 for t in values)
     for ms in (1, 5, 10, 50, 100):
         result[f"over{ms}ms"] = sum(t > ms * 1_000_000 for t in values)
     return result
@@ -129,23 +132,38 @@ def reserve_port():
     return sock
 
 
-def stats(port):
+def stats(port, *, include_trace=False):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
     try:
         conn.request("GET", "/admin/v1/stats?topic=quotes")
         response = conn.getresponse()
         if response.status != 200:
             raise RuntimeError(f"stats HTTP {response.status}")
-        return json.loads(response.read())["topics"][0]
+        report = json.loads(response.read())
+        topic = report["topics"][0]
+        if include_trace:
+            # Stage histograms drain when read. Capture them with this request.
+            topic["matchedStageTrace"] = report["matchedStageTrace"]
+        return topic
     finally:
         conn.close()
 
 
-def process(pid):
+def process(pid, *, precise=False):
     proc = Path(f"/proc/{pid}")
     fields = (proc / "stat").read_text().split(") ", 1)[1].split()
-    return {"userTicks": int(fields[11]), "systemTicks": int(fields[12]),
-            "rssPages": int(fields[21]), "clockTicksPerSec": os.sysconf("SC_CLK_TCK")}
+    result = {"userTicks": int(fields[11]), "systemTicks": int(fields[12]),
+              "rssPages": int(fields[21]), "clockTicksPerSec": os.sysconf("SC_CLK_TCK")}
+    if precise:
+        # Linux process CPU clock covers all broker threads, including short
+        # runs that fall below the resolution of /proc process ticks.
+        import ctypes
+        clock = ctypes.c_int()
+        error = ctypes.CDLL(None).clock_getcpuclockid(pid, ctypes.byref(clock))
+        if error:
+            raise OSError(error, os.strerror(error))
+        result["cpuNs"] = time.clock_gettime_ns(clock.value)
+    return result
 
 
 def write_json(path, value):
@@ -188,27 +206,36 @@ def run(folder, binaries, plan):
     ]
     if plan["replay"]:
         driver.append("--replay")
-    write_json(folder / "plan.json", {**plan, "broker": broker, "client": driver})
+    observer = "brokerSampleEvery" in plan
+    recorded = {**plan, "broker": broker, "client": driver}
+    env = None
+    if observer:
+        # Trace only the broker. Inherited VOLTS_* settings could enable
+        # unrelated instrumentation or change the broker's effective options.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("VOLTS_")}
+        recorded["brokerEnv"] = {"VOLTS_STAGE_TRACE_SAMPLE_EVERY": str(plan["brokerSampleEvery"])}
+    write_json(folder / "plan.json", recorded)
     with (folder / "broker.log").open("w") as log, subprocess.Popen(
-        broker, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT
+        broker, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+        env={**env, **recorded["brokerEnv"]} if observer else None
     ) as child:
         try:
             for _ in range(200):
                 if child.poll() is not None:
                     raise RuntimeError("broker exited before readiness")
                 try:
-                    initial = stats(admin_port)
+                    initial = stats(admin_port, include_trace=observer)
                     break
                 except ConnectionError:
                     time.sleep(0.05)
             else:
                 raise TimeoutError("no admin readiness")
-            before = process(child.pid)
+            before = process(child.pid, precise=observer)
             with (folder / "client.log").open("w") as err, (folder / "raw.json").open("w") as out:
-                trial = subprocess.run(driver, stdout=out, stderr=err, cwd=ROOT,
+                trial = subprocess.run(driver, stdout=out, stderr=err, cwd=ROOT, env=env,
                                        timeout=45 + plan["rows"] / plan["rate"])
-            after = process(child.pid)
-            final = stats(admin_port)
+            after = process(child.pid, precise=observer)
+            final = stats(admin_port, include_trace=observer)
             write_json(folder / "counters.json", dict(initial=initial, final=final, before=before, after=after))
             trial.check_returncode()
             return summarize(folder, plan)

@@ -94,6 +94,7 @@ cargo build --locked -p volts-broker --features native-codecs --bin volts-broker
 python3 scripts/native_recovery.py --out target/recovery-drill --auth --graceful --block-fsync
 python3 scripts/native_fault_matrix.py --primary sbe --out target/recovery-sbe
 python3 scripts/native_fault_matrix.py --primary protobuf --out target/recovery-protobuf
+python3 -B -m unittest discover -v -s scripts -p 'test_native_restart.py'
 ```
 
 The script runs only its own loopback processes, using an isolated copy of the executable. It obtains the expected layout fingerprint from the offline inspector. Python constructs binary envelopes and checks every delivery against independently specified offsets, versions, sequence numbers, change reasons and quote bytes. The run retains external ACK ledgers, process logs and private copies of the data. It first verifies explicit activation, including failures immediately before and after catalog publication. Publishers request the strict receipt extension and check the DURABLE floor in WELCOME.
@@ -127,6 +128,7 @@ An archived broker also committed seven DURABLE JSON writes to a fresh R2 root. 
 
 | Check | Evidence for this implementation |
 | --- | --- |
+| S03 A02 | The restart test holds IDs fixed and changes decimal scale, padding width, enum codes and the signed-minimum null convention independently. Both reader and writer startup reject the changes without modifying the root. The original layout still recovers the row and its receipt. |
 | S11 A01–A02 | The unit gate holds one journal's strict barrier while a second journal syncs the same offset. The loopback drill checks separate sessions, pre-append rejection and unknown outcomes. |
 | S11 A03, P23 A02 | [Archived control](native-baseline.md) broker and durable CLI refused both native paths before modification. The storage suite also runs the existing R2 and transaction tests. |
 | S12 A01, P23 A01 | External observers check the 12 shared failpoints and six native-only boundaries, real SIGKILL restarts, typed replay and cross-codec producer retries. |

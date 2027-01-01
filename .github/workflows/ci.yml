@@ -166,13 +166,26 @@ jobs:
         run: |
           python3 -m pip install websockets==16.0
           ./scripts/test-native-clients.sh
+          python3 -B scripts/native_handshake.py --bin-dir target/debug
+          python3 -B scripts/native_refusals.py --bin-dir target/debug
+          python3 -B scripts/native_high_offset.py target/debug
+          python3 -B scripts/native_counters.py target/debug
+          python3 -B scripts/native_readers.py --bin-dir target/debug
+          python3 -B scripts/native_display.py --bin-dir target/debug
+          python3 -B scripts/native_policy_swap.py target/debug
       - name: Check storage vectors, restart, authorization and negative controls
         run: |
           python3 spec/sbe/v1/storage_vectors.py
+          cargo test --locked -p volts-storage --test native_rotation
           python3 -B scripts/native_recovery.py --out "$RUNNER_TEMP/native-recovery" --auth --graceful
           python3 -B scripts/native_fault_matrix.py --primary sbe --out "$RUNNER_TEMP/sbe-matrix"
           python3 -B scripts/native_fault_matrix.py --primary protobuf --out "$RUNNER_TEMP/protobuf-matrix"
           python3 -B -m unittest discover -s scripts -p 'test_native_*.py'
+      - name: Check broker stage tracing and unsampled confirmation
+        run: |
+          cargo build --locked -p volts-broker --features native-codecs --bin volts-broker --example native_bench
+          python3 -B scripts/native_observer.py "$RUNNER_TEMP/native-observer" --binaries target/debug --rows 6 --rate 1 --readers 2 --sample-every 2
+          python3 -B scripts/native_observer.py "$RUNNER_TEMP/native-observer" --audit
           git diff --exit-code -- spec/sbe/
 
   rust-lint:

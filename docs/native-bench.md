@@ -11,10 +11,25 @@ cargo build --locked -p volts-codec --bin volts-layout
 cargo test --locked -p volts-codec -- --nocapture
 python3 -B scripts/test_native_xml.py
 python3 -B scripts/test_native_bench.py
+python3 -B scripts/test_native_observer.py
 python3 -B scripts/test_native_costs.py
 ```
 
 The Python tests put a duplicate in place of a missing delivery, alter a non-key field, relabel a WRITTEN result as DURABLE, force a late generator, hide a JSON conversion, remove a reader, change a replay cut and omit receipts. A correct validator rejects each corrupt run.
+
+## Compare live readers with an independent model
+
+Use Python 3.11 or later with `websockets==16.0` and the layout tool built above. The script starts two private loopback brokers and writes the synthetic manifest, indexes and temporary credentials in a new temporary directory.
+
+```sh
+cargo build --locked -p volts-broker --features native-codecs --bin volts-broker
+python3 -B scripts/native_readers.py --bin-dir target/debug
+python3 -B scripts/native_display.py --bin-dir target/debug
+```
+
+[The reader check](../scripts/native_readers.py) adds a signed 64-bit field to the test quote and packs SBE messages independently. It compares snapshots, live membership and replay against Python integer and decimal comparisons. Each broker exercises 108 predicates across six types and rejects eight invalid predicates. EXPLAIN confirms equality index selection on the indexed broker. A separate delivery checks 20 restricted readers requesting the same fields alongside ten distinct permitted projections, including the conversion count, cache hits and held bytes. These are correctness checks for P04-A02, P08-A02 and P09-A03.
+
+[The display check](../scripts/native_display.py) interleaves replaceable quote bursts with three terminal statuses, a critical marker, a filter exit and a delete. It also reuses a subscription ID across ranked plans, disconnects and revocation. It checks exact epoch and sequence boundaries and verifies that the broker releases queued records and rank storage. This covers the P10-A02 and P10-A03 broker paths. Browser render timing requires the separate U1 workload.
 
 ## Isolate codec work
 
@@ -51,9 +66,40 @@ Each candidate, SBE and Protobuf, runs twice in each delivery mode without sampl
 * `manifest.json` records the full planned denominator before the first pair, revision, checkout status, binary and source hashes, host, affinity and literal invocation. Each numbered directory has the exact broker and client arguments, logs, raw observations, process and topic counters, and an audit verdict. A failed client may leave an empty or incomplete raw file. Keep the entire directory.
 * `metrics.csv` reports exact counts, nearest-rank percentiles and strict threshold exceedance counts per reader and receipt stream. Receipt and live latency start at the original scheduled send. Replay latency measures progress from the start of replay subscription. The raw traces retain individual timestamps and every business field. Client generation and serialization CPU are components of overall client CPU. JSON preparation includes the publication envelope. Native preparation encodes the body and the SDK adds the envelope during sending. Broker CPU is measured separately in process ticks.
 * `wireBytes` includes application controls and the WebSocket envelope, assuming a single frame per message. It excludes HTTP upgrade, transport pings, close frames and network headers. Connection setup is part of the trial. Compare equal event counts.
-* `comparisons.json` retains each invalid trial index and reports A/A CPU differences plus sampled CPU minus each adjacent unsampled observation when the full set is valid. The sampled fields cover client scheduling and acknowledgment stages. Broker-internal sampling needs separate evidence.
+* `comparisons.json` retains each invalid trial index and reports A/A CPU differences plus sampled CPU minus each adjacent unsampled observation when the full set is valid. The sampled fields cover client scheduling and acknowledgment stages. Use the separate broker stage comparison below to measure server instrumentation.
 
 The independent Python reducer checks the selected protocol, bound generation and fingerprint, exact ordered producer receipts, delivery offsets, versions and sequence numbers, complete data, final state, replay cuts, CPU evidence, bytes, conversions, dropped readers and counters. It rejects sends over 5% of the scheduled trial duration late, with a minimum tolerance of 10 ms. This is a generator diagnostic. It is not a latency budget. A failed round returns a nonzero exit after all scheduled trials have been attempted. No failed trial is replaced with a faster one.
+
+## Measure broker tracing overhead
+
+[The P14-A03 observer check](../scripts/native_observer.py) starts six private Linux loopback brokers in sequence. For each of SBE and Protobuf it runs a baseline, enables matched stage tracing for one run, then runs an unsampled confirmation. The quote topic uses a volatile SBE owner with APPLIED receipts and two live subscribers. Protobuf trials include conversion. All runs keep the mandatory correctness ledger and latency timestamps. Optional client samples stay disabled to isolate the effect of broker instrumentation.
+
+```sh
+cargo build --locked -p volts-codec --bin volts-layout
+cargo build --locked -p volts-broker --features native-codecs --bin volts-broker --example native_bench
+python3 -B scripts/native_observer.py target/native-observer --binaries target/debug \
+  --rows 6 --rate 1 --readers 2 --sample-every 2
+python3 -B scripts/native_observer.py target/native-observer --audit
+```
+
+Choose a fresh output directory. The example schedules six writes per arm at one per second. The full schedule calls for 36 acknowledgments, 72 reader deliveries and six completed broker traces. The manifest records the schedule, hashes, host, source revision and working-tree status. Each numbered trial records launch arguments, the broker's sampling setting, logs, counters, observations and verdict. The checker verifies that the executables and schema inputs are unchanged before each arm.
+
+The runner removes inherited `VOLTS_*` settings and sets `VOLTS_STAGE_TRACE_SAMPLE_EVERY` to 0, the selected interval, then 0. A fresh broker samples publication 1 and every Nth publication thereafter. With N = 2 the sampled IDs are 1, 3 and 5. The stats endpoint drains stage histograms on every read. Only the runner should query its private broker. It saves the initial empty snapshot and one final snapshot in `counters.json`.
+
+The expected trace spans six stages. Publisher ingress starts after envelope checks and authorization, immediately before body validation or conversion. The other stages cover the commit queue, topic lock acquisition, commit through the WAL completion hook, fan-out enqueue and WebSocket flush. The volatile run performs no durable sync. One trace completes on the first successful matched live flush. The first enqueue and first flush can involve different subscribers. Client acknowledgment, reader decode and replay are measured separately. The audit rejects missing stages, wrong sample counts, inconsistent maxima, lost associations and any traces leaking into an unsampled arm.
+
+* `summary.json` reports process CPU in nanoseconds for the broker and client CPU from the single-threaded driver. The broker clock spans the client invocation, including connection setup and teardown. For each codec, signed differences subtract the initial and confirmation runs separately from the sampled run. Keep negative differences visible. The report also compares the larger of the worst individual and pooled reader p99.
+* `thresholds.csv` contains one row per trial and receipt, individual reader or pooled stream. It records nearest-rank p50, p90, p95, p99, p99.9 (`p999Ns`), maximum and exact counts strictly over 150 µs, 400 µs, 1 ms, 5 ms, 10 ms, 50 ms and 100 ms. Times begin at the original scheduled arrival. The raw rows allow an independent recount.
+* `--audit` reconstructs results from the saved plan, timestamps, topic and stage counters. A missing confirmation, an under-driven publisher or any invalid observation withholds that codec's cost comparison. Changed summaries or exported counts return a nonzero status. Retain original failures with the packet.
+
+The development run with broker SHA-256 `41f208d344aef4b85a1808142f5acb9f8df44d0213435b695109e118fbcbd990` and driver SHA-256 `3af21d4cfb1b43431f0ef55b87f93b34ea79b174baca651d8d1223a5f324cfc9` reconciled all 36 writes, 72 deliveries and 24 threshold rows. Both codecs recorded zero, three and zero traces across the three arms, with all six stages present. Reconstructing the report from the raw observations reproduced it exactly.
+
+| Codec | Baseline CPU (ms) | Sampled CPU (ms) | Confirmation CPU (ms) | Sampled minus baseline (ms) | Sampled minus confirmation (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SBE | 720.94 | 396.65 | 434.89 | −324.30 | −38.24 |
+| Protobuf | 563.68 | 867.13 | 628.01 | +303.45 | +239.12 |
+
+CPU here covers the entire broker process during each trial on a shared host. Control variability and concurrent builds prevent attribution of those differences to tracing. Six observations per reader cannot establish a stable tail estimate or support a performance claim. Use bounded trial durations and collect the final stats snapshot. The trace hub retains stage observations until a stats read drains them.
 
 ### Qualification boundary
 
@@ -70,6 +116,8 @@ This run used a shared Debian x86-64 guest with a four-CPU quota, active builds,
 | native_bench | dev, debug info disabled | `0db9de7b7dba5d22de50a03d3b8cab3c0cf2f45c380d60db1408cba385684c3b` |
 
 The original microbenchmark used scheduler accounting, which returned zero CPU ticks on some short runs. The corrected instrument used the Linux thread clock. Each of the ten native validation rounds recorded zero allocations and met the isolated 15% CPU check. JSON against itself differed by 19.0% and 7.3% in the two control pairs. This variation, concurrent compilation and the counting allocator preclude a release performance claim.
+
+A later run of `codec_bench --million` used executable SHA-256 `2a8440d159e7fcae8aad2d44a283f1d84df457a989c0f2072393606f94a555a2` on the same shared development guest. The raw CSV digest is `e8b8c43a89ffee8336581a230ac756554d44c3da99fcde97efb7b31154d7615d`. All ten native validation rounds had zero measured allocations. The JSON control changed by +87.4% and −29.0% between identical arms. Keep this trial out of any performance comparison.
 
 The loopback driver ran 80 requests at an offered rate of 100/s per trial with two readers and a sample interval of ten on the instrumented arms. The independent reducer verified all 2560 receipts and 5120 rows. All 12 native arms reported zero JSON business inputs and conversions. The JSON arms recorded 1600 conversions and 1600 projection cache hits.
 

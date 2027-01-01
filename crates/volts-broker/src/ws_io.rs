@@ -1021,10 +1021,12 @@ mod tests {
     #[cfg(feature = "native-codecs")]
     #[tokio::test]
     async fn native_short_writes_preserve_all_length_boundaries() {
+        use volts_protocol::native::{decode_delivery, Change, Delivery};
         for vectored in [true, false] {
             for max in [1, 3, 127, 4096] {
                 let mut out = WsOut::with_plan(EgressWritePlan::for_session(false, vectored));
                 let mut expected = Vec::new();
+                let mut ranges = Vec::new();
                 for len in [0usize, 1, 125, 126, 127, 65535, 65536, 65537] {
                     expected.push(0x82);
                     match len {
@@ -1038,7 +1040,28 @@ mod tests {
                             expected.extend_from_slice(&(len as u64).to_be_bytes());
                         }
                     }
-                    let body: Vec<_> = (0..len).map(|i| (i % 251) as u8).collect();
+                    let body = if len < 72 {
+                        vec![0; len]
+                    } else {
+                        let start = expected.len();
+                        ranges.push(start..start + len);
+                        let dseq = ranges.len() as u64;
+                        let bytes: Vec<_> = (0..len - 72).map(|i| (i % 251) as u8).collect();
+                        Delivery {
+                            topic_handle: 11,
+                            sub_handle: 12,
+                            epoch: 12,
+                            dseq,
+                            offset: dseq,
+                            version: dseq,
+                            change: Change::Upsert,
+                            key: "ACME",
+                            payload: &bytes,
+                        }
+                        .encode(1 << 20)
+                        .unwrap()
+                    };
+                    assert_eq!(body.len(), len);
                     expected.extend_from_slice(&body);
                     out.push_binary(body);
                 }
@@ -1046,7 +1069,16 @@ mod tests {
                     out: Vec::new(),
                     max,
                 };
+                assert_eq!(out.buffered_bytes(), expected.len());
+                // The caller has dropped every body. Only the socket queue
+                // owns the buffers across partial writes and header splits.
                 out.write_to(&mut w).await.unwrap();
+                assert_eq!(out.buffered_bytes(), 0);
+                assert!(out.large.is_empty());
+                for (index, range) in ranges.into_iter().enumerate() {
+                    let delivery = decode_delivery(&w.out[range], 1 << 20).unwrap();
+                    assert_eq!(delivery.dseq, index as u64 + 1);
+                }
                 assert_eq!(w.out.len(), expected.len());
                 assert!(w.out == expected, "vectored={vectored}, max={max}");
             }

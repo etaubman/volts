@@ -12,6 +12,7 @@ use volts_types::{ErrorCode, VoltsError};
 
 #[derive(Debug)]
 pub(crate) struct Write {
+    pub trace: crate::stage_trace::NativeSample,
     pub layout: Arc<Layout>,
     pub key: String,
     pub body: Option<Arc<[u8]>>,
@@ -98,7 +99,7 @@ impl Owner {
                         return Err(invalid());
                     }
                 }
-                o.install(Arc::new(r), false);
+                o.install(Arc::new(r), false, &None);
                 if o.versions.len() > o.max_keys
                     || o.producer_ids.len() > crate::native::owner::MAX_PRODUCERS
                 {
@@ -177,6 +178,7 @@ impl Owner {
         counters: &Counters,
     ) -> Result<Ack, VoltsError> {
         let Write {
+            trace,
             layout,
             key,
             body,
@@ -290,8 +292,11 @@ impl Owner {
                 })
             })?;
         }
+        if let Some(sample) = &trace {
+            sample.appended(offset);
+        }
         self.fault_boundary(FailPoint::BeforeNativeLedger)?;
-        self.install(record, true);
+        self.install(record, true, &trace);
         self.fault_boundary(FailPoint::AfterNativeLedger)?;
         counters.committed.fetch_add(1, Relaxed);
         if self.journal.is_some()
@@ -328,7 +333,12 @@ impl Owner {
         }
     }
 
-    fn install(&mut self, r: Arc<NativeRecord>, live: bool) {
+    fn install(
+        &mut self,
+        r: Arc<NativeRecord>,
+        live: bool,
+        trace: &crate::stage_trace::NativeSample,
+    ) {
         self.head = r.offset;
         self.versions.insert(r.key.clone(), r.version);
         if let Some((id, seq)) = &r.producer {
@@ -355,7 +365,7 @@ impl Owner {
         let dispatch = |entries: &mut Vec<Weak<Reader>>| {
             entries.retain(|weak| {
                 if let Some(reader) = weak.upgrade() {
-                    reader.live(&r, old.as_ref(), new.as_ref());
+                    reader.live(&r, old.as_ref(), new.as_ref(), trace);
                     true
                 } else {
                     false

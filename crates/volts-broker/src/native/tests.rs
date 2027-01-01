@@ -50,6 +50,7 @@ fn write(owner: &mut Owner, topic: &Topic, key: &str, status: Option<&str>) {
                 body,
                 expected: None,
                 floor: Floor::Applied,
+                trace: None,
             },
             None,
             &Counters::default(),

@@ -178,20 +178,35 @@ async fn forty_topic_groups_consolidate_only_when_ready_input_repeats() {
     let _ = recv_ops(&mut ws, 32).await;
     let after_32 = diagnostics(admin).await;
     let gather_32 = &after_32["deskPerformance"]["publishGather"];
+    assert_eq!(gather_32["readyItems"], 32, "{gather_32}");
+    assert_eq!(gather_32["ownerRuns"], 32, "{gather_32}");
     assert_eq!(gather_32["sameTopicRepeats"], 0, "{gather_32}");
 
     let (_rt, url, admin) = start().await;
     let mut ws = hello(&url).await;
+    // Buffer adjacent repeats in one write. The 2 ms read budget may
+    // expire before 40 unrelated requests are parsed on a loaded host.
+    // ready_runs_count_only_the_current_turn checks the full round robin.
     for i in 0..128 {
-        send(
-            &mut ws,
-            independent(&format!("b{i}"), &format!("t{}", i % 40), "k", i as i64),
-        )
-        .await;
+        let req = independent(
+            &format!("b{i}"),
+            &format!("t{}", (i / 2) % 40),
+            "k",
+            i as i64,
+        );
+        ws.feed(Message::Text(req.to_string())).await.unwrap();
     }
+    ws.flush().await.unwrap();
     let _ = recv_ops(&mut ws, 128).await;
     let after_128 = diagnostics(admin).await;
     let gather_128 = &after_128["deskPerformance"]["publishGather"];
+    assert_eq!(gather_128["readyItems"], 128, "{gather_128}");
+    assert_eq!(
+        gather_128["ownerRuns"].as_u64().unwrap()
+            + gather_128["sameTopicRepeats"].as_u64().unwrap(),
+        128,
+        "{gather_128}"
+    );
     assert!(
         gather_128["sameTopicRepeats"].as_u64().unwrap() > 0,
         "{gather_128}"

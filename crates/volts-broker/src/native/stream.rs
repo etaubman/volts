@@ -62,7 +62,7 @@ impl Display {
 
 #[derive(Default)]
 struct Queue {
-    items: VecDeque<(Item, usize)>,
+    items: VecDeque<(Item, usize, crate::stage_trace::NativeSample)>,
     held: usize,
     live: usize,
     expired: bool,
@@ -105,7 +105,13 @@ impl Reader {
         })
     }
 
-    fn pin(&self, q: &mut Queue, item: Item, charge: usize) -> bool {
+    fn pin(
+        &self,
+        q: &mut Queue,
+        item: Item,
+        charge: usize,
+        trace: &crate::stage_trace::NativeSample,
+    ) -> bool {
         if q.held + charge > self.byte_limit
             || self
                 .stats
@@ -120,7 +126,10 @@ impl Reader {
             return false;
         }
         q.held += charge;
-        q.items.push_back((item, charge));
+        q.items.push_back((item, charge, trace.clone()));
+        if let Some(sample) = trace {
+            sample.fan_out();
+        }
         true
     }
 
@@ -130,13 +139,13 @@ impl Reader {
         change: Change,
     ) -> Result<(), &'static str> {
         let cost = row.encoded_len() + 128;
-        if !self.pin(&mut self.queue.lock(), Item::Row(change, row), cost) {
+        if !self.pin(&mut self.queue.lock(), Item::Row(change, row), cost, &None) {
             return Err("BUSY");
         }
         Ok(())
     }
     pub(super) fn seal(&self) {
-        self.queue.lock().items.push_back((Item::End, 0));
+        self.queue.lock().items.push_back((Item::End, 0, None));
         self.wake.notify_one();
     }
     pub(super) fn classify(
@@ -161,6 +170,7 @@ impl Reader {
         row: &Arc<NativeRecord>,
         old: Option<&View<'_>>,
         new: Option<&View<'_>>,
+        trace: &crate::stage_trace::NativeSample,
     ) {
         let Some(change) = self.classify(old, new) else {
             return;
@@ -183,9 +193,9 @@ impl Reader {
                 let pending = q
                     .items
                     .range(first..)
-                    .position(|(item, _)| matches!(item,Item::Row(_,r) if r.key==row.key));
+                    .position(|(item, _, _)| matches!(item,Item::Row(_,r) if r.key==row.key));
                 if let Some(i) = pending {
-                    let (_, cost) = q.items.remove(first + i).unwrap();
+                    let (_, cost, _) = q.items.remove(first + i).unwrap();
                     q.held -= cost;
                     q.live -= 1;
                     q.pending -= 1;
@@ -201,6 +211,7 @@ impl Reader {
                 &mut q,
                 Item::Row(change, row.clone()),
                 row.encoded_len() + 128,
+                trace,
             )
         {
             self.stats.held_bytes.fetch_sub(q.held as u64, Relaxed);
@@ -208,14 +219,18 @@ impl Reader {
                 expired: true,
                 ..Default::default()
             };
-            q.items.push_back((Item::Expired, 0));
+            q.items.push_back((Item::Expired, 0, None));
             self.stats.expired.fetch_add(1, Relaxed);
         } else {
             q.live += 1;
         }
         self.wake.notify_one();
     }
+    #[cfg(test)]
     pub fn pop(self: &Arc<Self>) -> Option<Item> {
+        self.pop_traced().map(|(item, _)| item)
+    }
+    pub fn pop_traced(self: &Arc<Self>) -> Option<(Item, crate::stage_trace::NativeSample)> {
         let mut q = self.queue.lock();
         if q.pending != 0 && q.pending == q.items.len() {
             let deadline = q.deadline.expect("unsealed display group");
@@ -237,7 +252,7 @@ impl Reader {
             q.deadline = None;
         }
         let live = q.items.len() == q.live;
-        let (item, cost) = q.items.pop_front()?;
+        let (item, cost, trace) = q.items.pop_front()?;
         if live {
             q.live -= 1;
         }
@@ -246,7 +261,7 @@ impl Reader {
         if !q.items.is_empty() {
             self.wake.notify_one();
         }
-        Some(item)
+        Some((item, trace))
     }
 }
 

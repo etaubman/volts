@@ -11,8 +11,9 @@ import struct
 import subprocess
 import tempfile
 import time
+import threading
 
-from websockets.sync.client import connect
+from websockets.sync.client import ClientConnection, connect
 from native_recovery import (DOCUMENT, LAYOUT, MANIFEST, OPEN, PROTO, SPEC, check,
                              peer, receive, request)
 
@@ -130,6 +131,28 @@ def broker(folder, bin_dir, *, tls=False, authenticated=False, aapl=False):
         stop(proc)
 
 
+class UpgradeFirst(ClientConnection):
+    """Serialize the initial HTTP write and TLS read in the synchronous peer.
+
+    The library normally starts a receive thread before it sends the upgrade.
+    TLS 1.3 session tickets can arrive at that point. Never race an SSL read
+    against the first request on the same SSLSocket. No retries are performed.
+    """
+    def __init__(self, *args, **kwargs):
+        self.written = threading.Event()
+        super().__init__(*args, **kwargs)
+
+    def send_data(self):
+        try:
+            super().send_data()
+        finally:
+            self.written.set()
+
+    def recv_events(self):
+        self.written.wait(5)
+        super().recv_events()
+
+
 def transport_trace(url, context, fingerprint):
     """Verify the same denied binds, rows, controls and receipts on WS and WSS."""
     with ExitStack() as connections:
@@ -140,7 +163,7 @@ def transport_trace(url, context, fingerprint):
             protocol = f"flux.{codec}.v1" if codec else None
             ws = connections.enter_context(connect(
                 url, subprotocols=[protocol] if protocol else None, ssl=context,
-                compression=None, close_timeout=2, proxy=None))
+                compression=None, close_timeout=2, proxy=None, create_connection=UpgradeFirst))
             check(ws.subprotocol == protocol, ws.subprotocol)
             handshakes.append(time.monotonic_ns() - started)
             return ws
@@ -243,7 +266,7 @@ def fixed_trace(url, context, fingerprint):
     with ExitStack() as sockets:
         def bind(access, token):
             ws = sockets.enter_context(connect(url, subprotocols=["volts.sbe.v1"], ssl=context,
-                                               compression=None, close_timeout=2, proxy=None))
+                                               compression=None, close_timeout=2, proxy=None, create_connection=UpgradeFirst))
             check(ws.subprotocol == "volts.sbe.v1", ws.subprotocol)
             welcome = request(ws, "WELCOME", op="HELLO", rid="h", versions=[1], token=token,
                               capabilities=["dx_extensions_v1", "sbe_fixed_v1"])

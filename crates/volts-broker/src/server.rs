@@ -3744,10 +3744,8 @@ impl Session {
         if self.publish_stage.gather.is_empty() {
             return;
         }
-        let runs = self.publish_stage.gather.take_ready_runs();
-        self.state
-            .publish_gather
-            .record(&self.publish_stage.gather.counters);
+        let (runs, counts) = self.publish_stage.gather.take_ready_runs();
+        self.state.publish_gather.record(&counts);
         self.publish_stage.hold_replies = true;
         for (topic, ordinals) in runs {
             self.run_topic = Some(topic);

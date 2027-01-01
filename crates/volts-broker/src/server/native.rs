@@ -331,6 +331,7 @@ impl Session {
                     (false, None | Some("APPLIED")) => Floor::Applied,
                     _ => return Err(UNSUPPORTED),
                 };
+                let trace = self.begin_native_trace(topic.layout.topic());
                 let body = match (p.data, p.delete.unwrap_or(false)) {
                     (Some(data), false) => {
                         topic.stats.json_input.fetch_add(1, Relaxed);
@@ -346,6 +347,7 @@ impl Session {
                     _ => return Err(BAD),
                 };
                 let write = Write {
+                    trace,
                     layout: topic.layout.clone(),
                     key: p.key,
                     body,
@@ -414,6 +416,7 @@ impl Session {
             }
             let codec = self.native.codec;
             let l = &topic.layout;
+            let trace = self.begin_native_trace(l.topic());
             let body = if p.payload.is_empty() {
                 None
             } else {
@@ -436,6 +439,7 @@ impl Session {
                 })
             };
             let write = Write {
+                trace,
                 layout: l.clone(),
                 body,
                 key: p.key.to_owned(),
@@ -467,6 +471,18 @@ impl Session {
             }
             self.native_error(&rid, code).await;
         }
+    }
+
+    // Both codecs and mixed JSON start after envelope decoding and write
+    // authorization, immediately before validating or converting the body.
+    fn begin_native_trace(&mut self, topic: &str) -> crate::stage_trace::NativeSample {
+        let hub = &self.state.stage_trace;
+        if !hub.enabled() {
+            return None;
+        }
+        let ord = self.trace_publish_ord;
+        self.trace_publish_ord = ord.wrapping_add(1);
+        crate::stage_trace::NativeTrace::begin(hub, self.trace_conn_id, ord, topic)
     }
 
     async fn commit_native(
@@ -503,13 +519,14 @@ impl Session {
             + producer.as_ref().map_or(0, |(id, _)| id.len());
         let name: Arc<str> = Arc::from(topic.layout.topic());
         let lane = self.state.commit_lanes.lane(&name);
+        let trace_token = write.trace.as_ref().map(|sample| sample.enqueue());
         let w = QueuedWrite {
             rid: rid.to_owned(),
             write: Ok(PreparedWrite::native(write, admission)),
             producer,
             receipt_floor: None,
             bytes,
-            trace_token: None,
+            trace_token,
         };
         let mut reply = lane
             .commit_reusing(&topic.engine, vec![Some(w)], Vec::new())
@@ -798,8 +815,8 @@ impl Session {
                 std::ops::Bound::Unbounded,
             ))
             .chain(c.subs.range(..=c.last.clone()))
-            .find_map(|(sid, sub)| sub.reader.pop().map(|item| (sid.clone(), item)));
-        let Some((sid, item)) = next else {
+            .find_map(|(sid, sub)| sub.reader.pop_traced().map(|item| (sid.clone(), item)));
+        let Some((sid, (item, trace))) = next else {
             return;
         };
         // Notify coalesces permits. A second reader may still have its
@@ -814,7 +831,12 @@ impl Session {
         {
             return;
         }
-        if let Err(code) = sub.write(&sid, item, &mut self.out) {
+        let result = sub.write(&sid, item, &mut self.out);
+        let delivered = trace.is_some()
+            && result.is_ok()
+            && !self.out.is_empty()
+            && self.out.refused_after_close == 0;
+        if let Err(code) = result {
             c.subs.remove(&sid);
             self.my_sids.remove(&sid);
             self.sid_topics.remove(&sid);
@@ -823,6 +845,11 @@ impl Session {
         }
         self.state.counters.transmitted.fetch_add(1, Relaxed);
         self.flush().await;
+        if delivered && !self.broken {
+            if let Some(sample) = trace {
+                sample.flushed();
+            }
+        }
     }
 }
 

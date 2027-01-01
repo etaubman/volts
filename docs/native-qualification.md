@@ -20,6 +20,25 @@ The [E05 epic](https://github.com/etaubman/volts/issues/350) integrates the [SBE
 | [S14](https://github.com/etaubman/volts/issues/545), [S15](https://github.com/etaubman/volts/issues/546) | [Measurements, negative controls and release procedure](native-bench.md), [76 experiments](../spec/sbe/v1/s15-experiments.csv). Every missed schedule remains visible. | Keep release and desk decisions separate. No qualifying paired A/A baseline or signed release is available. |
 | [S16](https://github.com/etaubman/volts/issues/547) | Unsupported modes fail closed. The supplied P16 plan places independent extension decisions after S15. | No replication, cluster, transactions, multi-version layouts, new transport or browser worker rollout. |
 
+## Broker issue acceptance checks
+
+These local checks exercise the standalone profile. The broader release conditions above still apply. Run the [layout tests](../crates/volts-codec/tests/profile.rs) with `cargo test --locked -p volts-codec --test profile` and the [broker tests](../crates/volts-broker/tests/native_codecs.rs) with `cargo test --locked -p volts-broker --features native-codecs --test native_codecs`. The dedicated [CI job](../.github/workflows/ci.yml) also runs the cross-process scripts.
+
+| Issue and check | Local result | Reproduction |
+| --- | --- | --- |
+| #468 P21-A01 | Two manifests with conflicting enum mappings under the same schema, version and template fail before creating storage or opening listeners. | `native_refusals.py` case `template-collision` |
+| #468 P21-A02 | Requests to orders and events advance the same version. A principal lacking either grant cannot bind. | `alias_grants_share_only_the_canonical_owner` |
+| #468 P21-A03 | An invented subprotocol receives no binary capability. Its binary publication closes the socket and a fresh bound write gets offset 1. | `native_handshake.py` and the R6 SDK legacy fixture |
+| #469 P22-A01 | A mismatched generation fails binding. A disconnected session’s handle stays invalid after a fresh bind. The registry is immutable during each process lifetime. | `handshake_authority_and_malformed_input_do_not_mutate` and `native_handshake.py` |
+| #469 P22-A02 | A limited principal receives only projected JSON and cannot bind a full binary reader. Swapping grants invalidates previous visibility. | `native_policy_swap.py` |
+| #469 P22-A03 | Exact decimal literals preserve scale and order in both adapters. Required values cannot be null. Optional presence requires a future layout profile. | `exact_literals_match_the_manifest_and_preserve_filter_order` |
+| #470 P23-A01 | Strict acknowledgements survive abrupt termination with byte-identical bodies and duplicate outcome. | [Recovery and fault matrix](native-storage.md) |
+| #470 P23-A02 | Archived executables reject the native root. The inventory of the disposable copy stays unchanged. | `unchanged_legacy_executables_refuse_before_modification` |
+| #470 P23-A03 | Revoking read permission during replay ends the stream. No forbidden data follows the barrier. | `native_recovery.py --auth` |
+| #504 registration and default | Protobuf can own a topic. Default JSON sessions retain the legacy negotiation. The build feature, registry and Protobuf switch are independent gates. | `protobuf_can_own_the_image_and_invalid_records_never_claim_a_sequence`, `handshake_authority_and_malformed_input_do_not_mutate`, `native_switches_require_an_explicit_build` |
+| #504 validation and reader floor | The Protobuf-only layout rejects noncanonical tags, duplicate fields and invalid semantic values. The registry refuses an unavailable reader or mismatched identity. | `protobuf_is_independent_of_sbe_and_preserves_full_ranges` and `bindings_require_an_exact_active_identity_and_a_reader` |
+| #504 performance | Open. Eligible native-to-native traffic had zero JSON business conversions in the small run. Control variance prevents a CPU improvement claim. | [Measurement procedure](native-bench.md) |
+
 ## JSON dependencies and admission points
 
 | Surface | Behavior for a native topic |
@@ -33,6 +52,19 @@ The [E05 epic](https://github.com/etaubman/volts/issues/350) integrates the [SBE
 | Admin, metrics and console | The private stats API reports binding failures, row paths and frontiers. Raw administrative SOW and view queries cannot convert a native row implicitly. Use an authorized subscription or DX query for visible data. |
 | SDKs, CLI and wire fixtures | Existing JSON and legacy binary clients retain their fixtures. Only the explicit clients in the [capability table](CLIENT_CAPABILITY_MATRIX.md) should select a native profile. The offline layout inspector assumes full local file access. |
 
+### Unsupported operations and non-mutation checks
+
+Run `python3 -B scripts/native_refusals.py --bin-dir target/debug` after building the broker and layout inspector. [The P01-A03 sweep](../scripts/native_refusals.py) uses a disposable journal, publishes one durable row and checks each response against its expected refusal. It verifies unchanged storage bytes, snapshot and offset, then reuses the next producer sequence and requires a fresh durable ACK and first live delivery at offset 2.
+
+| Ingress and refusal point | Expected outcome | Probe |
+| --- | --- | --- |
+| CLI and registry validation for conflicting roots, create with read-only, writer with binds withdrawn, duplicate layouts, replica, cluster, transactions, queues, agent metadata or a reserved join source | Specific startup diagnostic before listening or creating the native root | `startup` |
+| Default and explicit JSON dispatch for PATCH, BATCH, partial images, expiry, unsupported receipts and extra control fields | `UNSUPPORTED`, or `BAD_SCHEMA` for unknown body fields and key mismatches. Stale guards return a `REJECTED` ACK at the old offset. | `controls`, `deny` |
+| Subscription and query binding for delta, historical modes, parameterized queries, cross-topic viewports, unsupported conflation, invalid filters and stale generations | `UNSUPPORTED`, `BAD_FILTER` or `GENERATION_CHANGED` as applicable | `controls` |
+| DX negotiation and source lookup for transactions, queue commands, legacy live queries, changes, aggregates, windows and joins | `UNSUPPORTED_CAPABILITY` for unavailable transaction or queue capabilities. Legacy derived readers get `TOPIC_UNAVAILABLE` on the native source or `TOPIC_NOT_FOUND` for a missing first source. | `controls` |
+| All three binary profiles, including user-supplied schema or plugin controls, incompatible bindings, JSON publish, projection, delta, patch, viewport, unnegotiated strict receipts and malformed framing | `UNSUPPORTED`, `SCHEMA_MISMATCH` or `INVALID_FRAME` | `native` |
+| Administrative SOW, views, view status, SQL, replication stream, promotion and fencing | HTTP 409 with `UNSUPPORTED` | `admin` |
+
 ## Reproduce the functional checks
 
 Run these commands in a disposable checkout using the pinned Rust toolchain. The integration recipe also requires JDK 21, Python 3.11 with `websockets==16.0`, OpenSSL and the [generator prerequisites](../spec/sbe/v1/README.md). A generated peer is a test dependency. Neither the broker nor a connecting client downloads a schema.
@@ -45,9 +77,17 @@ cargo clippy --workspace --all-targets --locked --features volts-broker/native-c
 cargo test --workspace --locked --features volts-broker/native-codecs
 cargo build --locked -p volts-codec --bin volts-layout
 ./scripts/test-native-clients.sh
+python3 -B scripts/native_handshake.py --bin-dir target/debug
+python3 -B scripts/native_high_offset.py target/debug
+python3 -B scripts/native_counters.py target/debug
+python3 -B scripts/native_readers.py --bin-dir target/debug
+python3 -B scripts/native_display.py --bin-dir target/debug
+python3 -B scripts/native_policy_swap.py target/debug
 python3 -B -m unittest discover -s scripts -p 'test_native_*.py'
 python3 -B scripts/native_recovery.py --out target/recovery-drill --auth --graceful
 ```
+
+The high-offset test creates a synthetic two-cut checkpoint in a temporary root and starts live publisher and subscriber peers above 2^53. The reader comparison runs typed plans against a Python reducer with and without indexes. The counter test uses two fresh stores and checks the unmodified committed bytes in the WAL, the subscriber image and separate JSON and binary conversion controls.
 
 Use a new output directory on each recovery run. The [storage guide](native-storage.md) describes the optional blocked-sync and archived binary checks. The [benchmark guide](native-bench.md) explains how to audit a complete release packet. Preserve all invalid runs, original denominators, compiler settings and binary hashes.
 
@@ -60,5 +100,7 @@ Withdraw new bindings first. Stop admissions, preserve acknowledged positions an
 ## Wire review
 
 [Q16](https://github.com/etaubman/volts/issues/520) covers transport parity. The [boundary tests](../crates/volts-protocol/tests/native_boundaries.rs) split multibyte envelope metadata at every byte, append incomplete successors and compare bounded owned and borrowed decoding around the transport cap. The [native vector suite](../crates/volts-protocol/tests/native.rs) checks absent, zero and full-width expected versions. An explicit null in an unsupported business field fails admission.
+
+For a direct comparison with the archived build, point `--legacy` on `native_handshake.py` at the reference broker from the [baseline build](native-baseline.md). Run `python3 -B scripts/native_legacy_readers.py /path/to/old/volts-durable-cli target/debug/volts-durable-cli` after building both CLI versions. Only disposable copies of the storage fixtures are opened. Each reader must return the same offsets and state digests without changing any segment.
 
 The live client harness interleaves PING and CLOSE with an unfinished publication and checks that the first complete write still receives offset 1. For both WS and WSS it records HTTP upgrade time separately from publication through the final reader, verifies all three durable receipts and twelve deliveries, and compares logical outputs. This is a correctness check. The Q16-B1 sustained wire-cost grid requires separate paired trials.

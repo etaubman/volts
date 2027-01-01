@@ -42,6 +42,7 @@ fn request(topic: &Topic, producer: &str, key: &str, expected: u64) -> QueuedWri
         body: Some(body.into()),
         expected: Some(expected),
         floor: Floor::Applied,
+        trace: None,
     };
     let admission = topic.admissions.clone().try_read_owned().unwrap();
     QueuedWrite {
