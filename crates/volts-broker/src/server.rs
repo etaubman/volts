@@ -132,6 +132,7 @@ pub struct AppState {
     pub exact_history: bool,
     pub transactions: bool,
     pub desk_performance: crate::desk_performance::DeskPerformanceConfig,
+    pub(crate) publish_gather: Arc<crate::desk_performance::GatherStats>,
     pub(crate) queues: Arc<crate::named_queues::Catalog>,
     read_fields: Arc<crate::read_fields::Restrictions>,
     pub(crate) request_router: Arc<dx::rpc::Router>,
@@ -192,6 +193,7 @@ pub struct BrokerRuntime {
     transport_admission: Arc<crate::transport::TransportAdmission>,
     pub safety: Arc<crate::safety_gate::SafetyGate>,
     disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
+    publish_gather: Arc<crate::desk_performance::GatherStats>,
     reloader_started: Arc<AtomicBool>,
     // Both listeners must see the same topic owners, including in diagnostics.
     commit_lanes: Arc<TopicCommitLanes>,
@@ -373,6 +375,7 @@ impl BrokerRuntime {
             transport_admission: Arc::new(crate::transport::TransportAdmission::default()),
             safety,
             disk_stats,
+            publish_gather: Arc::new(crate::desk_performance::GatherStats::default()),
             reloader_started: Arc::new(AtomicBool::new(false)),
             commit_lanes: Arc::new(TopicCommitLanes::with_schemas(catalog)),
             config,
@@ -504,6 +507,7 @@ impl BrokerRuntime {
             exact_history: self.config.exact_history,
             transactions: self.config.transactions,
             desk_performance: self.config.desk_performance.clone(),
+            publish_gather: Arc::clone(&self.publish_gather),
             queues: self.queues.clone(),
             read_fields: self.read_fields.clone(),
             generation: self.config.generation.clone(),
@@ -1090,6 +1094,8 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
         generated_at_ms,
     )
     .await;
+    let mut desk = state.desk_performance.diagnostics();
+    desk["publishGather"] = state.publish_gather.snapshot();
     Json(json!({
         "policyEpoch": policy_epoch,
         "runtimeProfile": format!("{:?}", state.runtime_profile),
@@ -1120,7 +1126,7 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
             state.counters.direct_single_reader.snapshot(),
         )
         .unwrap_or(json!({})),
-        "deskPerformance": state.desk_performance.diagnostics(),
+        "deskPerformance": desk,
         "deskTrace": crate::desk_performance::snapshot(),
     }))
 }
@@ -1694,6 +1700,7 @@ fn prepare_publish_job(job: PublishJob) -> QueuedWrite {
 }
 
 /// An admitted write waiting for its run to be committed.
+#[derive(Debug)]
 pub(crate) struct QueuedWrite {
     pub(crate) rid: String,
     pub(crate) write: Result<PreparedWrite, VoltsError>,
@@ -3481,6 +3488,14 @@ impl Session {
     /// error in its original position so replies still follow the write run.
     async fn queue_publish(&mut self, topic: Arc<str>, job: PublishJob) {
         self.pipeline.mark(PublishPipelineStage::Preparation);
+        if self.multi_topic_staging_eligible(&job) {
+            self.queue_independent_publish(topic, job).await;
+            return;
+        }
+        if self.publish_stage.independent {
+            self.flush_independent_publishes().await;
+            self.publish_stage.independent = false;
+        }
         if self.run_topic.as_deref() != Some(topic.as_ref()) {
             self.flush_publish_barrier().await;
             self.flush_ready_replies().await;
@@ -3510,11 +3525,131 @@ impl Session {
         self.run.push(Some(queued));
     }
 
+    fn multi_topic_staging_eligible(&self, job: &PublishJob) -> bool {
+        self.state.desk_performance.multi_topic_publish
+            && self.dx.desk.multi_topic
+            && self.dx.desk.independent_request
+            && self.my_sids.is_empty()
+            && !self.strict_receipt
+            && job.receipt_floor.is_none()
+            && job.producer.is_none()
+            && self.state.data_dir.is_none()
+    }
+
+    async fn queue_independent_publish(&mut self, topic: Arc<str>, job: PublishJob) {
+        if !self.run.is_empty() {
+            self.migrate_serial_run_into_gather();
+        }
+        let expected = job.expected;
+        let queued = prepare_publish_job(job);
+        self.publish_stage
+            .record_prepared(crate::publish_stage::PrepareSpec {
+                rid: queued.rid.clone(),
+                topic: topic.clone(),
+                bytes: queued.bytes,
+                receipt_floor: queued.receipt_floor,
+                producer: queued.producer.clone(),
+                expected,
+                trace_ord: self.trace_publish_ord.wrapping_sub(1),
+            });
+        let ordinal = *self
+            .publish_stage
+            .run_ordinals
+            .last()
+            .expect("prepared ordinal");
+        if !self
+            .publish_stage
+            .gather
+            .stage(topic.clone(), ordinal, queued.bytes)
+        {
+            self.flush_independent_publishes().await;
+            let _ = self
+                .publish_stage
+                .gather
+                .stage(topic, ordinal, queued.bytes);
+        }
+        self.publish_stage.independent = true;
+        self.publish_stage.gather.active = true;
+        self.publish_stage.hold_write(queued);
+        self.dx.desk.independent_request = false;
+    }
+
+    fn migrate_serial_run_into_gather(&mut self) {
+        let Some(topic) = self.run_topic.take() else {
+            return;
+        };
+        let jobs = std::mem::take(&mut self.run);
+        let ordinals = std::mem::take(&mut self.publish_stage.run_ordinals);
+        for (job, ordinal) in jobs.into_iter().flatten().zip(ordinals) {
+            let _ = self
+                .publish_stage
+                .gather
+                .stage(topic.clone(), ordinal, job.bytes);
+            self.publish_stage.held_writes.push((ordinal, job));
+        }
+        self.publish_stage.gather.active = true;
+        self.publish_stage.independent = true;
+    }
+
     async fn flush_publish_barrier(&mut self) {
         // The current run may itself park. Include it before emitting a
         // schema error, a batch receipt, or a reply from another topic.
+        self.flush_independent_publishes().await;
         self.flush_publishes().await;
         self.drain_all_strict_pending().await;
+    }
+
+    async fn flush_independent_publishes(&mut self) {
+        if !self.run.is_empty() && self.publish_stage.gather.active {
+            self.migrate_serial_run_into_gather();
+        }
+        if self.publish_stage.gather.is_empty() {
+            return;
+        }
+        let runs = self.publish_stage.gather.take_ready_runs();
+        self.state
+            .publish_gather
+            .record(&self.publish_stage.gather.counters);
+        self.publish_stage.hold_replies = true;
+        for (topic, ordinals) in runs {
+            self.run_topic = Some(topic);
+            self.run = self.publish_stage.take_held_run(&ordinals);
+            self.publish_stage.run_ordinals = ordinals;
+            self.flush_publishes().await;
+            if self.broken {
+                self.publish_stage.mark_unknown();
+                return;
+            }
+        }
+        self.publish_stage.hold_replies = false;
+        let ready = self.publish_stage.sink.take_ready_prefix();
+        let mut transmitted = 0u64;
+        let mut rejected = 0u64;
+        let timeouts = HashMap::new();
+        for (rid, result) in ready {
+            self.feed_committed_result(
+                &rid,
+                result,
+                None,
+                &timeouts,
+                &mut transmitted,
+                &mut rejected,
+            )
+            .await;
+        }
+        if transmitted > 0 {
+            self.state
+                .counters
+                .transmitted
+                .fetch_add(transmitted, Ordering::Relaxed);
+        }
+        if rejected > 0 {
+            self.state
+                .counters
+                .rejected
+                .fetch_add(rejected, Ordering::Relaxed);
+        }
+        self.publish_stage.gather.active = false;
     }
 
     async fn drain_all_strict_pending(&mut self) {
@@ -3756,6 +3891,10 @@ impl Session {
                     self.broken = true;
                     return;
                 }
+                if self.publish_stage.hold_replies {
+                    self.run = cap_run_writes_buffer(jobs);
+                    return;
+                }
                 let _ = self.publish_stage.take_ready_prefix();
                 self.run = cap_run_writes_buffer(jobs);
                 return;
@@ -3803,6 +3942,11 @@ impl Session {
             self.run = Vec::new();
             self.run_results = results;
             self.broken = true;
+            return;
+        }
+        if self.publish_stage.hold_replies {
+            self.run = cap_run_writes_buffer(committed.writes);
+            self.run_results = results;
             return;
         }
         let ready = self.publish_stage.take_ready_prefix();
@@ -4297,6 +4441,12 @@ impl Session {
                     self.feed_value(&err).await;
                     return Flow::Continue;
                 }
+                if raw.get("op").and_then(Value::as_str) == Some("PUBLISH")
+                    && raw.get("independentTopics") == Some(&Value::Bool(true))
+                    && self.dx.desk.multi_topic
+                {
+                    self.dx.desk.independent_request = true;
+                }
             }
         }
         let value =
@@ -4463,6 +4613,12 @@ impl Session {
                 self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                 self.feed_value(&err).await;
                 return Flow::Continue;
+            }
+            if value.get("op").and_then(Value::as_str) == Some("PUBLISH")
+                && value.get("independentTopics") == Some(&Value::Bool(true))
+                && self.dx.desk.multi_topic
+            {
+                self.dx.desk.independent_request = true;
             }
         }
         let cmd = match parse_command_owned(value) {
@@ -5383,6 +5539,7 @@ impl Session {
         }
         // Merely reaching a read budget is not an ordering barrier. Leave
         // strict receipts in the bounded FIFO across publisher-only turns.
+        self.flush_independent_publishes().await;
         self.flush_publishes().await;
         if flow == Flow::Close {
             self.drain_all_strict_pending().await;
