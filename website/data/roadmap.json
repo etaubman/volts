@@ -276,8 +276,14 @@
       "track": "Desk Performance A",
       "direction": null,
       "phaseRange": "P03–P06",
-      "status": "Planned",
-      "prs": [],
+      "status": "In progress",
+      "prs": [
+        {
+          "number": 296,
+          "url": "https://github.com/etaubman/volts/pull/296",
+          "merged": false
+        }
+      ],
       "goal": "Publish independent topics without serialising unrelated owner lanes, while ordinary serial order stays the default.",
       "how": "Preparation is separated from ordered release. Ready input is staged by topic, then independent owner lanes run concurrently. Journaled writes keep their receipt boundaries.",
       "depends": [
@@ -300,8 +306,14 @@
             "P01",
             "P02"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 296,
+              "url": "https://github.com/etaubman/volts/pull/296",
+              "merged": false
+            }
+          ],
           "gates": 3
         },
         {

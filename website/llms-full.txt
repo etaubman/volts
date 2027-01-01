@@ -17264,7 +17264,7 @@ PlannedIn progressBlockedShipped, behind flagDefault
 
 | Name | What it gives you | Track | Phases | Status | PRs |
 | --- | --- | --- | --- | --- | --- |
-| [Multi-topic publish batching](https://volts.ethantaubman.com/#roadmap/desk-1) | Lets a publisher that declares independent topics stage work by topic while keeping same-topic order. | Desk Performance A | P03–P06 | Planned | — |
+| [Multi-topic publish batching](https://volts.ethantaubman.com/#roadmap/desk-1) | Lets a publisher that declares independent topics stage work by topic while keeping same-topic order. | Desk Performance A | P03–P06 | In progress | [#296](https://github.com/etaubman/volts/pull/296) |
 | [Event-driven live subscriptions](https://volts.ethantaubman.com/#roadmap/desk-2) | Wakes exact live queries and changefeeds from a complete commit signal instead of a periodic poll. | Desk Performance B | P07–P09 | Planned | — |
 | [Pre-serialization conflation with viewport batches](https://volts.ethantaubman.com/#roadmap/desk-3) | Sends opted-in replaceable state as timed viewport batches after conflating typed quote changes. | Desk Performance C | P10–P13 | In progress | [#285](https://github.com/etaubman/volts/pull/285) |
 | [Shared live queries](https://volts.ethantaubman.com/#roadmap/desk-4) | Shares one authorized evaluation and rank plan across matching live queries, with private delivery per subscriber. | Desk Performance D | P14–P16 | Planned | — |
@@ -17312,7 +17312,7 @@ Desk Performance, VOLTS Connect and Enhancements 05–15 run as separate tracks.
 - The Aeron and SBE adapter waits on F10 and on the SBE S-phases.
 
 - **Desk Performance**P00–P02 foundation · In progress
-- Track A · P03–P06 · Planned
+- Track A · P03–P06 · In progress
 - Track B · P07–P09 · Planned
 - Track C · P10–P13 · In progress
 - Track D · P14–P16 · Planned
@@ -17374,13 +17374,13 @@ Acceptance gates[13 acceptance cases](https://volts.ethantaubman.com/#roadmap/de
 
 Measured resultsNot yet measured
 
-StatusPlanned
+StatusIn progress
 
-PRs—
+PRs[#296](https://github.com/etaubman/volts/pull/296)
 
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
-| P03 | Separate publish preparation from ordered release | P01 P02 | Planned | — |
+| P03 | Separate publish preparation from ordered release | P01 P02 | In progress | [#296](https://github.com/etaubman/volts/pull/296) |
 | P04 | Stage already available input by topic | P03 | Planned | — |
 | P05 | Run independent owner lanes concurrently | P04 | Planned | — |
 | P06 | Qualify journaled writes and receipt boundaries | P05 | Planned | — |
