@@ -92,7 +92,7 @@ async fn held_lane_a_lets_b_commit_without_crossing_a_reply() {
     send(&mut ws, independent("b1", "laneB", "y", 1)).await;
     send(&mut ws, independent("a2", "laneA", "x", 2)).await;
     tokio::time::sleep(Duration::from_millis(80)).await;
-    let early = tokio::time::timeout(Duration::from_millis(50), ws.next()).await;
+    let early = tokio::time::timeout(Duration::from_millis(50), recv_ops(&mut ws, 1)).await;
     assert!(early.is_err(), "no reply should cross the held A slot");
 
     let observer = rt.topics.engine_for(Some("laneB")).await.unwrap();
@@ -170,9 +170,11 @@ async fn blocked_lane_backpressures_without_losing_later_completions() {
     })
     .await
     .unwrap();
-    assert!(tokio::time::timeout(Duration::from_millis(40), ws.next())
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(40), recv_ops(&mut ws, 1))
+            .await
+            .is_err()
+    );
     assert_eq!(b.read().await.committed_offset(), 255);
     drop(hold);
     let replies = recv_ops(&mut ws, 513).await;
