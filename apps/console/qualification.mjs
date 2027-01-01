@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { platform, release } from "node:os";
 import { chromium } from "playwright";
 import { preview } from "vite";
 
-// Playwright-only instrumentation. Keep the SDK, app, reducer and worker real.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import { rm } from "node:fs/promises";
+
+// Browser test instrumentation. Keep the SDK, app, reducer and worker real.
 function trace() {
   window.fetch = async url => Response.json(String(url).endsWith("/topics") ? {topics:["desk.orders"]} : {});
   const metrics = window.metrics = {
@@ -51,6 +57,7 @@ function trace() {
   const row = (i, n, cut) => ({ key: key(i), version: String(n + 1),
     data: { region: "cut-" + cut, status: "WORKING", filled: String(n) } });
   let cut = 0;
+  let widths;
   window.WebSocket = class extends EventTarget {
     static OPEN = 1;
     readyState = 0;
@@ -99,10 +106,26 @@ function trace() {
     const live = socket.committed && socket.readyState === 1;
     if (badge.textContent !== (live ? "LIVE" : "STALE") || !badge.getClientRects().length)
       fault("missing or incorrect connection status");
-    if (!live) return;
+    if (!live) {
+      const retained = document.querySelectorAll("#sow-grid tbody tr[data-key]");
+      if (retained.length && (retained.length !== 80 || Array.from(retained).some((r,i) =>
+        r.dataset.key !== key(i) || r.cells[1].textContent !== "cut-" + (socket.cut - 1)))) {
+        fault("partial replacement during snapshot");
+      }
+      return;
+    }
+    const current = Array.from(document.querySelectorAll("#sow-grid th, .topbar"),
+      el => el.getBoundingClientRect().width).join(",");
+    widths ??= current;
+    if (current !== widths) fault("stream changed column or header width");
     const rows = document.querySelectorAll("#sow-grid tbody tr[data-key]");
     if (rows.length !== 80 || Array.from(rows).some((r, i) =>
       r.dataset.key !== key(i) || r.cells[1].textContent !== "cut-" + socket.cut)) fault("partial or wrong cut");
+    if (rows.length === 80) {
+      const bottom = rows[79].getBoundingClientRect().bottom;
+      const clip = rows[0].closest(".grid-wrap").getBoundingClientRect().bottom;
+      if (bottom > Math.min(innerHeight, clip)) fault("not all 80 rows visible");
+    }
     if (firstPending && rows[0]?.cells[3].textContent !== firstPending.previous) {
       const b = bucketNow();
       b.renders++;
@@ -143,17 +166,10 @@ function trace() {
 }
 
 // Use the browser pipe directly. Playwright's focus emulation keeps all tabs visible.
-import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { once } from "node:events";
-import { rm } from "node:fs/promises";
-
 async function launch() {
   const profile = mkdtempSync(join(tmpdir(), "volts-q21-"));
   const child = spawn(process.env.CHROMIUM_PATH || chromium.executablePath(), [
-    "--remote-debugging-pipe", "--headless=new", "--no-first-run", "--disable-background-networking",
+    "--remote-debugging-pipe", ...(process.env.Q21_HEADFUL === "1" ? [] : ["--headless=new"]), "--no-first-run", "--disable-background-networking",
     "--user-data-dir=" + profile, "about:blank",
   ], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true });
   let sequence = 0, buffer = "";
@@ -230,8 +246,10 @@ async function launch() {
 }
 
 const [seconds = "12", tabs = "2", hz = "60", mode = "smoke"] = process.argv.slice(2);
-assert.ok([1,2,5,10].includes(+tabs) && [60,120].includes(+hz) && +seconds > 0);
-const server = await preview({ preview: { host: "127.0.0.1", port: 18459, strictPort: true } });
+assert.ok([1,2,5,10].includes(+tabs) && [60,120].includes(+hz) && Number.isFinite(+seconds) && +seconds > 0);
+assert.ok(["smoke","negative","nightly","release","benchmark"].includes(mode));
+const server = await preview({ logLevel: "error", preview: { host: "127.0.0.1", port: 18460 } });
+const url = "http://127.0.0.1:" + server.httpServer.address().port + "/";
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const pages = [], errors = [];
 const browser = await launch();
@@ -240,10 +258,19 @@ console.log(JSON.stringify({ revision, seconds, tabs, hz, mode, os: [platform(),
   browser: browser.version(), command: ["node", "qualification.mjs", ...process.argv.slice(2)] }));
 
 async function start(page) {
-  await page.goto("http://127.0.0.1:18459/");
+  await page.goto(url);
   await page.waitForFunction(() => !!window.complete);
+  if (mode === "negative") {
+    await page.evaluate(() => {
+      document.querySelector("#live-indicator").textContent = "LIVE";
+      window.checkTrace();
+    });
+  }
   await page.evaluate(() => {
     document.querySelector('[data-panel="panel-sow"]').click();
+    // The production scrollbox caps its height at 320px. Expand only the test
+    // viewport to exercise 80 simultaneously visible rows without scaling text.
+    document.querySelector("#panel-sow .grid-wrap").style.maxHeight = "none";
     const input = document.querySelector("#sow-grid-search");
     input.value = "VISIBLE-";
     input.dispatchEvent(new Event("input"));
@@ -283,8 +310,8 @@ try {
   const begin = Date.now(), end = begin + Number(seconds) * 1000;
   let next = begin + 60000, cycle = 0, current = 0;
   const baseline = [];
-  let hidden = false, validRefresh = true;
-  while (Date.now() < end) {
+  let hidden = false, validRefresh = process.env.Q21_HEADFUL === "1";
+  while (true) {
     const { page } = pages[current++ % pages.length];
     await page.bringToFront();
     if (current === 1 && pages.length > 1) {
@@ -293,7 +320,9 @@ try {
       await other.evaluate(() => window.reconnectTrace());
       await other.waitForFunction(() => !!window.complete);
       await pause(1200);
+      hidden = hidden && await other.evaluate(() => document.hidden);
       await other.bringToFront();
+      hidden = hidden && await other.evaluate(() => !document.hidden && !window.metrics.faults.length);
       await other.evaluate(() => { window.checkTrace(); window.complete(); window.checkTrace(); });
     }
     await pause(250);
@@ -323,6 +352,12 @@ try {
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ hiddenReconnect: hidden ? "pass" : "blocked", validRefresh,
     cycle, elapsedMs: Date.now() - begin }));
+  if (mode === "release") assert.ok(hidden && cycle >= 29 && Date.now() - begin >= 1800000);
+  if (mode === "nightly") assert.ok(hidden, "Requires real tab visibility transitions");
+  if (mode === "benchmark") {
+    assert.ok(validRefresh && process.env.Q21_HEADFUL === "1", "Blocked refresh profile");
+    assert.ok(+seconds >= 120 && [1,5,10].includes(+tabs));
+  }
 } finally {
   await browser.close();
   server.httpServer.close();
