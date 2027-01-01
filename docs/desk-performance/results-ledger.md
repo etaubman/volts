@@ -32,7 +32,21 @@ Host: 4-CPU cloud guest. Candidate revision is the P09 branch with `--dx-commit-
 | Gate | Frozen target | Measured | Verdict |
 | --- | --- | --- | --- |
 | B-benefit | ≥75% lower p99 commit-to-worker-start on sparse DX streams; no polling-dependent residual backlog | Sparse p99 11.619 ms → 1.549 ms (86.7% lower). 129-row drain completed in every candidate round. | PASS |
-| B-guardrail | no missed last write, busy spin or interior transaction cut; p99 regression ≤5% on protected mixed streams | 0 missed candidate samples. Mixed p99 ratio 0.033. Transaction interiors stay hidden in P07 tests. | PASS |
+| B-guardrail | no missed last write, busy spin or interior transaction cut; p99 regression ≤5% on protected mixed streams | 0 missed candidate samples. Mixed p99 ratio 0.033. Transaction interiors stay hidden in P07 tests. Busy spin was not measured. | PASS for missed last write and mixed p99; busy spin not measured |
 | changed-row-display-p99 | ≤500 ms | 100-user low-rate wake screen 905.207 ms; control 901.431 ms | FAIL |
 
 Owner i9 paired 30 s rounds: BLOCKED. Replay the 100-user low-rate desk command with a wake wrapper around the candidate binary.
+
+Each arm recorded 40 sparse and 40 mixed samples per round, so these p99 values are descriptive tails, not a 10,000-sample qualification.
+
+## Rescoring
+
+Verdicts on this page can be re-derived from the raw JSON in [evidence/](evidence/) against [frozen-thresholds.json](frozen-thresholds.json) without rerunning anything:
+
+```bash
+node scripts/paired-bench.mjs --rescore docs/desk-performance/evidence/*.json
+```
+
+The rescorer keeps validity, correctness, load and latency separate. Missing evidence is INVALID, never a pass. Tail limits use exact counts: a sample is late when it is strictly above the limit, and the limit holds only when 100 × late ≤ samples for the pooled readers and the worst reader. Only the 150 µs and 400 µs limits are counted exactly, so other tail limits are rejected. A gate whose frozen text no longer matches its scorer is reported UNSUPPORTED.
+
+2027-01-01 rescore of the committed evidence: every stated PASS and FAIL above still holds. The one correction is the B-guardrail row: busy spin has no measurement in the evidence, so that row now passes only its measured parts.
