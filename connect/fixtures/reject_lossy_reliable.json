@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "lab-lossy",
+  "direction": "I",
+  "adapter": "kafka",
+  "profile": "events",
+  "external_ref": "lab-kafka-input",
+  "volts": {
+    "endpoint_ref": "lab-volts",
+    "topic": "orders.copy",
+    "receipt": "APPLIED"
+  },
+  "mapping": {
+    "schema_ref": "order-v1",
+    "key": ["order_id"],
+    "op": "append"
+  },
+  "limits": {
+    "records": 4096,
+    "bytes": 16777216,
+    "spool_bytes": 2147483648
+  },
+  "recovery": {
+    "on_gap": "block",
+    "on_unknown": "reconcile_then_block",
+    "authority": "lab-orders-ledger"
+  },
+  "credentials_ref": "secret://lab/kafka-reader",
+  "allow_lossy": true
+}

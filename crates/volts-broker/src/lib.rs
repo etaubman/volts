@@ -30,6 +30,7 @@ pub mod bookmarks;
 pub mod chaos_inject;
 mod checkpoint_policy;
 mod cluster;
+pub mod commit_signal;
 mod config;
 mod conflation;
 mod defaults;
@@ -97,6 +98,7 @@ pub use conformance_v03::verify_v03;
 
 pub use checkpoint_policy::CheckpointPolicy;
 pub use cluster::{acquire_data_dir_lock, ClusterConfig, ClusterLeadership, LeaderRecord};
+pub use commit_signal::{CommitHead, CommitSignalStats, CommitWakeReceiver};
 pub use config::BrokerConfig;
 pub use demo::DemoConfig;
 pub use desk_performance::DeskPerformanceConfig;
