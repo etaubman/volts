@@ -39,6 +39,31 @@ def free_port() -> str:
         return str(sock.getsockname()[1])
 
 
+def distinct_ports() -> tuple[str, str]:
+    ws_port = free_port()
+    admin_port = free_port()
+    while admin_port == ws_port:
+        admin_port = free_port()
+    return ws_port, admin_port
+
+
+def dump_broker_log(path: Path) -> None:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return
+    if text:
+        print(f"broker log ({path}):\n{text}", file=sys.stderr)
+
+
+def ws_accepting(port: str) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.2):
+            return True
+    except OSError:
+        return False
+
+
 class JsonSocket:
     """Minimal RFC 6455 client for flux.json.v1 text frames. Stdlib only."""
 
@@ -148,48 +173,72 @@ class Broker:
                 ["cargo", "build", "--locked", "-p", "volts-broker", "--bin", "volts-broker"],
                 cwd=ROOT,
             )
-        self.ws_port = free_port()
-        self.admin_port = free_port()
-        self.dir = tempfile.TemporaryDirectory()
-        env = {k: v for k, v in os.environ.items() if not k.startswith("VOLTS_")}
-        self.proc = subprocess.Popen(
-            [
-                str(BROKER),
-                "--ws-bind",
-                f"127.0.0.1:{self.ws_port}",
-                "--admin-bind",
-                f"127.0.0.1:{self.admin_port}",
-            ],
-            cwd=self.dir.name,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        self.base = f"http://127.0.0.1:{self.admin_port}"
-        for _ in range(100):
-            if self.proc.poll() is not None:
-                fail("loopback broker exited during startup")
-            try:
-                self.get("/readyz")
-                break
-            except OSError:
+        last_error = "loopback broker did not become ready"
+        for attempt in range(1, 6):
+            self.ws_port, self.admin_port = distinct_ports()
+            self.dir = tempfile.TemporaryDirectory()
+            self.log_path = Path(self.dir.name) / "broker.log"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("VOLTS_")}
+            self.log = open(self.log_path, "w", encoding="utf-8")
+            self.proc = subprocess.Popen(
+                [
+                    str(BROKER),
+                    "--ws-bind",
+                    f"127.0.0.1:{self.ws_port}",
+                    "--admin-bind",
+                    f"127.0.0.1:{self.admin_port}",
+                ],
+                cwd=self.dir.name,
+                env=env,
+                stdout=self.log,
+                stderr=subprocess.STDOUT,
+            )
+            self.base = f"http://127.0.0.1:{self.admin_port}"
+            ready = False
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if self.proc.poll() is not None:
+                    last_error = "loopback broker exited during startup"
+                    break
+                try:
+                    self.get("/readyz")
+                    # Admin /readyz can succeed before the WebSocket listener binds.
+                    if ws_accepting(self.ws_port):
+                        ready = True
+                        break
+                except OSError:
+                    pass
                 time.sleep(0.05)
-        else:
-            fail("loopback broker did not become ready")
-        self.ws = JsonSocket("127.0.0.1", self.ws_port, "/v1/ws", "flux.json.v1")
+            if ready:
+                try:
+                    self.ws = JsonSocket("127.0.0.1", self.ws_port, "/v1/ws", "flux.json.v1")
+                    return
+                except OSError as error:
+                    last_error = f"loopback broker websocket was not ready: {error}"
+            dump_broker_log(self.log_path)
+            self.close()
+            if attempt == 5:
+                fail(last_error)
+        fail(last_error)
 
     def close(self) -> None:
         try:
             self.ws.close()
         except Exception:
             pass
-        if self.proc.poll() is None:
+        if getattr(self, "proc", None) is not None and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGINT)
             try:
                 self.proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-        self.dir.cleanup()
+        if getattr(self, "log", None) is not None:
+            try:
+                self.log.close()
+            except Exception:
+                pass
+        if getattr(self, "dir", None) is not None:
+            self.dir.cleanup()
 
     def get(self, path: str, data=None):
         req = urllib.request.Request(
