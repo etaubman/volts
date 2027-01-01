@@ -25,7 +25,10 @@ jobs:
   sample:
     needs: parser
     if: github.repository == 'etaubman/volts' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, linux, x64, volts]
+    # Keep every round on one VM with a private loopback namespace.
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
