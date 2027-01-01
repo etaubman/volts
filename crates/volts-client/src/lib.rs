@@ -6,6 +6,7 @@
 
 pub mod dx;
 pub mod failover;
+pub mod native;
 
 pub use failover::PublishAck;
 

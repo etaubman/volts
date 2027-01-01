@@ -80,6 +80,12 @@ fn validate_data_dir(dir: &Path, errs: &mut Vec<String>) {
 pub fn log_startup_banner(config: &BrokerConfig, demo_mode: bool) {
     let mode = if demo_mode {
         "demo (cold-start showcase)"
+    } else if config.native_read_only {
+        "native read-only single-node"
+    } else if config.native_data_dir.is_some() {
+        "native journaled single-node"
+    } else if config.codec_registry {
+        "native volatile single-node"
     } else if config.data_dir.is_some() {
         "durable single-node"
     } else {
@@ -92,6 +98,11 @@ pub fn log_startup_banner(config: &BrokerConfig, demo_mode: bool) {
         generation = %config.generation,
         profile = ?config.runtime.profile,
         mode,
+        codec_registry = config.codec_registry,
+        native_layouts = config.codec_layouts.len(),
+        protobuf = config.enable_protobuf,
+        mixed = config.native_mixed,
+        native_binds = config.codec_registry && !config.native_no_bind,
         demo_seed = config.demo.as_ref().map(|d| d.seed),
         "Volts broker starting — WebSocket /v1/ws, admin health at /healthz and /readyz"
     );

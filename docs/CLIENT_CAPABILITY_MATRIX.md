@@ -4,6 +4,19 @@ Volts has eight language bindings. The grid covers the original `flux.json.v1` s
 
 For runnable programs per language, see [Examples by language](../examples/README.md).
 
+## Experimental SBE and Protobuf
+
+Rust and Java support the separate [fixed SBE](../spec/sbe/v1/fixed.md) and [shared codec](../spec/sbe/v1/README.md) profiles. These profiles require explicit broker and client opt-in. The JSON grid below applies to the existing sessions. Neither native SDK retries a write automatically. Open a new binding on reconnect and reconcile the last producer sequence before issuing another write.
+
+| Client | SBE and Protobuf support | Tests and limits |
+|---|---|---|
+| [Rust](../crates/volts-client/README.md#experimental-sbe-and-protobuf) | Tokio publisher and subscriber over `ws://`, strict receipts, filtered snapshot, live delivery and bookmark replay | [Scripted sessions](../crates/volts-client/tests/native_session.rs). Use a secure tunnel for remote connections. |
+| [Java](../clients/java/README.md#experimental-sbe-and-protobuf) | Blocking publisher and subscriber over `ws://` and `wss://`, strict receipts, filtered snapshot with live delivery and bookmark replay | [Scripted sessions](../clients/java/tests/NativeSessionTest.java) and [generated example](../clients/java/native/NativePeer.java). |
+| [TypeScript](../clients/typescript/src/native_quote.test.ts) | ACME and AAPL quote fixture decoding with exact 64-bit values and decimal-string export | Offline only. Browser sessions use JSON. |
+| Python, C, C++, C# and Go | No native sessions | Use existing JSON APIs. |
+
+Both live clients accept application-encoded bytes and own each received row. Use one publisher or subscriber per connection and one pending operation per handle. The [interoperability suite](../spec/sbe/v1/README.md#clients-and-verification) tests both directions, altered retries, lost receipts and TLS with independently generated Java codecs. The original `flux.bin.v1` decoder does not negotiate these profiles.
+
 ## Summary tiers
 
 | Tier | Languages | What you get |

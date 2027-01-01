@@ -1,0 +1,77 @@
+id,phase,comparison,workload,readers,endpoint,protocol,oracle,state
+SBE-J0-r0,S15,J0,volatile raw,0,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-v1,S15,J0,volatile,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-v10,S15,J0,volatile,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-j1,S15,J0,written,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-j10,S15,J0,written,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-d1,S15,J0,strict local durable,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-d10,S15,J0,strict local durable,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-p1,S15,J0,200k/s volatile,1,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-p10,S15,J0,200k/s volatile,10,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J0-replay,S15,J0,memory replay,1,validated rows/s and end markers,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-r0,S15,J1,volatile raw,0,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-v1,S15,J1,volatile,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-v10,S15,J1,volatile,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-j1,S15,J1,written,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-j10,S15,J1,written,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-d1,S15,J1,strict local durable,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-d10,S15,J1,strict local durable,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-p1,S15,J1,200k/s volatile,1,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-p10,S15,J1,200k/s volatile,10,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J1-replay,S15,J1,memory replay,1,validated rows/s and end markers,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-r0,S15,J2,volatile raw,0,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-v1,S15,J2,volatile,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-v10,S15,J2,volatile,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-j1,S15,J2,written,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-j10,S15,J2,written,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-d1,S15,J2,strict local durable,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-d10,S15,J2,strict local durable,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-p1,S15,J2,200k/s volatile,1,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-p10,S15,J2,200k/s volatile,10,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-J2-replay,S15,J2,memory replay,1,validated rows/s and end markers,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-r0,S15,N0,volatile raw,0,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-v1,S15,N0,volatile,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-v10,S15,N0,volatile,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-j1,S15,N0,written,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-j10,S15,N0,written,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-d1,S15,N0,strict local durable,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-d10,S15,N0,strict local durable,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-p1,S15,N0,200k/s volatile,1,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-p10,S15,N0,200k/s volatile,10,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N0-replay,S15,N0,memory replay,1,validated rows/s and end markers,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-r0,S15,N1,volatile raw,0,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-v1,S15,N1,volatile,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-v10,S15,N1,volatile,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-j1,S15,N1,written,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-j10,S15,N1,written,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-d1,S15,N1,strict local durable,1,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-d10,S15,N1,strict local durable,10,writes/s at declared floor,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-p1,S15,N1,200k/s volatile,1,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-p10,S15,N1,200k/s volatile,10,worst p99 and exact late counts,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-N1-replay,S15,N1,memory replay,1,validated rows/s and end markers,5 paired rounds; 30s measured for timed cases; replay 5 passes x 5000 rows,complete receipt and event audit; strict requires synced frontier,NOT RUN
+SBE-scale-2,S15,N1,"200k/s, supplementary beyond 10",2,scaling slope and absolute tails,5 x 30s pairs,all events and worst reader,NOT RUN
+SBE-scale-4,S15,N1,"200k/s, supplementary beyond 10",4,scaling slope and absolute tails,5 x 30s pairs,all events and worst reader,NOT RUN
+SBE-scale-5,S15,N1,"200k/s, supplementary beyond 10",5,scaling slope and absolute tails,5 x 30s pairs,all events and worst reader,NOT RUN
+SBE-scale-8,S15,N1,"200k/s, supplementary beyond 10",8,scaling slope and absolute tails,5 x 30s pairs,all events and worst reader,NOT RUN
+SBE-scale-16,S15,N1,"200k/s, supplementary beyond 10",16,scaling slope and absolute tails,5 x 30s pairs,all events and worst reader,NOT RUN
+SBE-scale-20,S15,N1,"200k/s, supplementary beyond 10",20,scaling slope and absolute tails,5 x 30s pairs,all events and worst reader,NOT RUN
+SBE-scale-32,S15,N1,"200k/s, supplementary beyond 10",32,scaling slope and absolute tails,5 x 30s pairs,all events and worst reader,NOT RUN
+SBE-mix-0,S15,M1,0% JSON readers; SBE publisher,10,"cache, conversions, CPU and p99",5 x 30s pairs,per-recipient logical equality,NOT RUN
+SBE-mix-10,S15,M1,10% JSON readers; SBE publisher,10,"cache, conversions, CPU and p99",5 x 30s pairs,per-recipient logical equality,NOT RUN
+SBE-mix-50,S15,M1,50% JSON readers; SBE publisher,10,"cache, conversions, CPU and p99",5 x 30s pairs,per-recipient logical equality,NOT RUN
+SBE-mix-90,S15,M1,90% JSON readers; SBE publisher,10,"cache, conversions, CPU and p99",5 x 30s pairs,per-recipient logical equality,NOT RUN
+SBE-mix-100,S15,M1,100% JSON readers; SBE publisher,10,"cache, conversions, CPU and p99",5 x 30s pairs,per-recipient logical equality,NOT RUN
+SBE-bridge-JSON,S15,N2,JSON to SBE,10,conversion cost,5 x 30s pairs,same trace and authorized shape,NOT RUN
+SBE-bridge-SBE,S15,N2,SBE to JSON,10,conversion cost,5 x 30s pairs,same trace and authorized shape,NOT RUN
+SBE-stress-replay,S15,N1,WAL to memory crossing,10,"worst p99, peak RSS, exact debt and drain time",5 matched runs with equal work,"reconcile visibility, resources, recoverability",NOT RUN
+SBE-stress-filter,S15,N1,0/1/50/100% selectivity,10,"worst p99, peak RSS, exact debt and drain time",5 matched runs with equal work,"reconcile visibility, resources, recoverability",NOT RUN
+SBE-stress-pressure,S15,N1,one blocked reader plus nine healthy,10,"worst p99, peak RSS, exact debt and drain time",5 matched runs with equal work,"reconcile visibility, resources, recoverability",NOT RUN
+SBE-stress-churn,S15,N1,rapid subscribe and revoke,10,"worst p99, peak RSS, exact debt and drain time",5 matched runs with equal work,"reconcile visibility, resources, recoverability",NOT RUN
+SBE-stress-tls,S15,N1,"TLS same cipher, same host",10,"worst p99, peak RSS, exact debt and drain time",5 matched runs with equal work,"reconcile visibility, resources, recoverability",NOT RUN
+SBE-stress-keys,S15,N1,hot 100 vs cold 10000,10,"worst p99, peak RSS, exact debt and drain time",5 matched runs with equal work,"reconcile visibility, resources, recoverability",NOT RUN
+SBE-stress-restart,S15,N1,checkpoint plus WAL suffix,10,"worst p99, peak RSS, exact debt and drain time",5 matched runs with equal work,"reconcile visibility, resources, recoverability",NOT RUN
+SBE-desk-25,S15,U1,20k protected plus 50k MD; stage generator to target,25,model and rendered p99 individually,60s warm + 5 min; steady and churn,"eligible protected IDs, window oracle and stale indicator",NOT RUN
+SBE-desk-100,S15,U1,20k protected plus 50k MD; stage generator to target,100,model and rendered p99 individually,60s warm + 5 min; steady and churn,"eligible protected IDs, window oracle and stale indicator",NOT RUN
+SBE-desk-250,S15,U1,20k protected plus 50k MD; stage generator to target,250,model and rendered p99 individually,60s warm + 5 min; steady and churn,"eligible protected IDs, window oracle and stale indicator",NOT RUN
+SBE-desk-500,S15,U1,20k protected plus 50k MD; stage generator to target,500,model and rendered p99 individually,60s warm + 5 min; steady and churn,"eligible protected IDs, window oracle and stale indicator",NOT RUN
+SBE-soak,S15,mixed,60% sustainable with 90% peaks,declared mix,long-run stability,24 hours,"restart, stable memory and full ledger",NOT RUN

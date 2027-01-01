@@ -3161,6 +3161,7 @@ dependencies = [
  "uuid",
  "volts-agent",
  "volts-client",
+ "volts-codec",
  "volts-instrument",
  "volts-model",
  "volts-policy",
@@ -3227,6 +3228,20 @@ dependencies = [
  "volts-raft",
  "volts-storage",
  "volts-types",
+]
+
+[[package]]
+name = "volts-codec"
+version = "0.0.0-f1"
+dependencies = [
+ "libc",
+ "prost",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "volts-instrument",
+ "volts-policy",
+ "volts-schema",
 ]
 
 [[package]]
@@ -3412,6 +3427,7 @@ dependencies = [
  "anyhow",
  "clap",
  "crc32c",
+ "fs2",
  "hex",
  "serde",
  "serde_json",

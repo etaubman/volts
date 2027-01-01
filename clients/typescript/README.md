@@ -74,3 +74,9 @@ The command helpers generate `sdk-…` request IDs and reject unexpected replies
 Pass `onRepair` to [VersionedSnapshotEpoch](src/versioned_reducer.ts) to learn when a key needs a fresh image or the view needs a full snapshot. The application initiates recovery. Check `isPaused(key)` and `needsResync()` before presenting data as current. After a disconnect, open a new session and resubscribe.
 
 Offsets and versions can exceed JavaScript’s safe integer range. Keep them as strings or convert them to `BigInt`. The row types assume string fields. Validate any numeric or nested values in actual documents.
+
+## Inspect native quote fixtures
+
+`decodeSbeQuote(bytes)` and `decodeProtobufQuote(bytes)` accept a single business body from the [fixed quote corpus](../../spec/sbe/v1/README.md). They return exact `bigint` quantities and timestamps and a decimal-string price. Use `JSON.stringify(quoteJson(quote))` for an export that keeps full precision. The [fixture tests](src/native_quote.test.ts) check values above 2⁵³, integer limits, malformed padding and field tags. These reference readers are scoped to the pinned quote schema. Browser sessions continue to use JSON.
+
+Use `decodeBidAskQuote(bytes)` for the separate [AAPL bid/ask fixture](../../spec/sbe/v1/fixed.md). It preserves six decimal places and a `bigint` timestamp. Export this shape with `JSON.stringify({ ...row, eventTime: row.eventTime.toString() })`.

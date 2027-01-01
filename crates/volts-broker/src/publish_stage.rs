@@ -267,6 +267,8 @@ pub struct GatherCounters {
     pub staged_bytes: u64,
 }
 
+type ReadyRuns = Vec<(Arc<str>, Vec<u64>)>;
+
 /// One topic bucket of already-available independent publishes.
 #[derive(Debug, Default)]
 pub struct TopicBucket {
@@ -331,7 +333,9 @@ impl TopicGather {
         true
     }
 
-    pub fn take_ready_runs(&mut self) -> Vec<(Arc<str>, Vec<u64>)> {
+    /// Return only the work performed by this drain. The broker accumulates
+    /// these counts across turns, so reusing a gather must start at zero.
+    pub fn take_ready_runs(&mut self) -> (ReadyRuns, GatherCounters) {
         let mut runs = Vec::new();
         for idx in self.first_ready.drain(..) {
             let bucket = &mut self.buckets[idx];
@@ -344,7 +348,7 @@ impl TopicGather {
             runs.push((topic, ordinals));
         }
         self.buckets.clear();
-        runs
+        (runs, std::mem::take(&mut self.counters))
     }
 }
 
@@ -557,5 +561,32 @@ mod tests {
         assert!(results_match_rids(["a", "b"], &results));
         assert!(!results_match_rids(["b", "a"], &results));
         assert!(!results_match_rids(["a"], &results));
+    }
+}
+
+#[test]
+fn ready_runs_count_only_the_current_turn() {
+    for (turn_size, expected_runs) in [(128, 40), (64, 80), (32, 128)] {
+        let mut gather = TopicGather::default();
+        let mut total = 0;
+        for start in (0..128).step_by(turn_size) {
+            for n in start..start + turn_size {
+                assert!(gather.stage(format!("t{}", n % 40).into(), n as u64, 7));
+            }
+            let (runs, counts) = gather.take_ready_runs();
+            assert_eq!(counts.ready_items, turn_size as u64);
+            assert_eq!(counts.staged_bytes, counts.ready_items * 7);
+            assert_eq!(counts.owner_runs, runs.len() as u64);
+            assert_eq!(counts.unique_topics, counts.owner_runs);
+            assert_eq!(
+                counts.same_topic_repeats + counts.owner_runs,
+                counts.ready_items
+            );
+            total += runs.len();
+            let (empty, zero) = gather.take_ready_runs();
+            assert!(empty.is_empty());
+            assert_eq!(zero, GatherCounters::default());
+        }
+        assert_eq!(total, expected_runs);
     }
 }
