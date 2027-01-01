@@ -34,6 +34,11 @@ The default process serves volatile state on loopback. Supply distinct numeric I
 | `--transactions` | false | Admit local transactions and atomic WAL shipping; requires `--data-dir` |
 | `--work-queues` | none | Operator JSON catalog of named durable queues; requires authentication |
 | `--topic-manifest` | none | Bind one topic to a schema manifest; repeat per topic |
+| `--multi-topic-publish` | false | Reserved for independent-topic publish. Off by default. A publish with `independentTopics: true` is still rejected in this revision |
+| `--dx-commit-wake` | false | Ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers drain on the commit signal instead of the 20 ms poll. Joins, windows and aggregates keep the poll |
+| `--dx-view-batches` | false | Requires `--dx-commit-wake`. Reserved; exact query delivery stays in force |
+| `--dx-share-plans` | false | Requires `--dx-commit-wake`. Reserved; live queries keep private evaluators unless `--dx-plan-shadow` is also on |
+| `--dx-plan-shadow` | false | Requires `--dx-share-plans`. Records shadow registry attaches; private output stays authoritative |
 
 `--replicate-from` cannot combine with `--cluster-dir`. `--replication-sync-ack` requires `--data-dir`. A timeout can follow a local commit. See [replication and promotion](runbooks/multi-site-dr.md).
 
