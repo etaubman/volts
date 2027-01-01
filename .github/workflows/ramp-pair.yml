@@ -38,6 +38,8 @@ jobs:
       - name: Require control in main history
         run: git -C candidate merge-base --is-ancestor "$(git -C control rev-parse HEAD)" HEAD
       - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
       - run: bash candidate/scripts/ramp-pair.sh control candidate evidence
       - uses: actions/upload-artifact@v4
         if: always()
