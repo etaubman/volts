@@ -14,11 +14,12 @@ type Ws =
 
 async fn start() -> (Arc<BrokerRuntime>, String, u16) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let admin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_bind = listener.local_addr().unwrap();
+    let admin_bind = admin.local_addr().unwrap();
     let config = BrokerConfig {
-        ws_bind: format!("127.0.0.1:{port}").parse().unwrap(),
-        admin_bind: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
+        ws_bind,
+        admin_bind,
         desk_performance: DeskPerformanceConfig {
             multi_topic_publish: true,
             ..DeskPerformanceConfig::default()
@@ -30,15 +31,14 @@ async fn start() -> (Arc<BrokerRuntime>, String, u16) {
     tokio::spawn({
         let rt = rt.clone();
         let state = rt.app_state(ready.clone(), None);
-        async move { rt.run_ws(state).await }
+        async move { rt.run_ws_on(listener, state).await }
     });
     tokio::spawn({
         let rt = rt.clone();
         let state = rt.app_state(ready, None);
-        async move { rt.run_admin(state).await }
+        async move { rt.run_admin_on(admin, state).await }
     });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    (rt, format!("ws://127.0.0.1:{port}/v1/ws"), port + 1)
+    (rt, format!("ws://{ws_bind}/v1/ws"), admin_bind.port())
 }
 
 async fn hello(url: &str) -> Ws {
@@ -164,32 +164,32 @@ async fn diagnostics(admin_port: u16) -> Value {
     serde_json::from_str(json).unwrap()
 }
 
+// Stage the complete group before flushing. Sending each message separately
+// can split the input across independent broker turns under load.
+async fn ready_group(ws: &mut Ws, count: usize) {
+    for i in 0..count {
+        let req = independent(&format!("s{i}"), &format!("t{}", i % 40), "k", i as i64);
+        ws.feed(Message::Text(req.to_string())).await.unwrap();
+    }
+    ws.flush().await.unwrap();
+    for (i, ack) in recv_ops(ws, count).await.iter().enumerate() {
+        assert_eq!(ack["op"], "ACK", "{ack}");
+        assert_eq!(ack["rid"], format!("s{i}"));
+    }
+}
+
 #[tokio::test]
 async fn forty_topic_groups_consolidate_only_when_ready_input_repeats() {
     let (_rt, url, admin) = start().await;
     let mut ws = hello(&url).await;
-    for i in 0..32 {
-        send(
-            &mut ws,
-            independent(&format!("s{i}"), &format!("t{}", i % 40), "k", i as i64),
-        )
-        .await;
-    }
-    let _ = recv_ops(&mut ws, 32).await;
+    ready_group(&mut ws, 32).await;
     let after_32 = diagnostics(admin).await;
     let gather_32 = &after_32["deskPerformance"]["publishGather"];
     assert_eq!(gather_32["sameTopicRepeats"], 0, "{gather_32}");
 
     let (_rt, url, admin) = start().await;
     let mut ws = hello(&url).await;
-    for i in 0..128 {
-        send(
-            &mut ws,
-            independent(&format!("b{i}"), &format!("t{}", i % 40), "k", i as i64),
-        )
-        .await;
-    }
-    let _ = recv_ops(&mut ws, 128).await;
+    ready_group(&mut ws, 128).await;
     let after_128 = diagnostics(admin).await;
     let gather_128 = &after_128["deskPerformance"]["publishGather"];
     assert!(
