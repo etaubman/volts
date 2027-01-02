@@ -7067,3 +7067,7 @@ mod tests {
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/strict_sync.rs"]
+mod strict_sync;
