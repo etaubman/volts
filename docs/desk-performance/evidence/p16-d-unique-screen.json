@@ -1,0 +1,41 @@
+{
+  "workload": "20 unique filters, 20 keys, 200 updates, 3 interleaved pairs",
+  "control_cpu_median": 2.53,
+  "candidate_cpu_median": 2.28,
+  "cpu_ratio": 0.9011857707509882,
+  "within_5pct": true,
+  "control": [
+    {
+      "cpu_s": 2.75,
+      "elapsed_s": 1.2477,
+      "diff_ends": 3759
+    },
+    {
+      "cpu_s": 2.53,
+      "elapsed_s": 1.1981,
+      "diff_ends": 3759
+    },
+    {
+      "cpu_s": 2.53,
+      "elapsed_s": 1.1799,
+      "diff_ends": 3759
+    }
+  ],
+  "candidate": [
+    {
+      "cpu_s": 2.36,
+      "elapsed_s": 1.1644,
+      "diff_ends": 3759
+    },
+    {
+      "cpu_s": 2.26,
+      "elapsed_s": 1.1286,
+      "diff_ends": 3759
+    },
+    {
+      "cpu_s": 2.28,
+      "elapsed_s": 1.1385,
+      "diff_ends": 3759
+    }
+  ]
+}

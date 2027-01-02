@@ -1,0 +1,64 @@
+{
+  "host_cpus": 4,
+  "users": 20,
+  "updates": 200,
+  "pairs": 3,
+  "control_cpu_median": 3.35,
+  "candidate_cpu_median": 2.28,
+  "cpu_reduction": 0.31940298507462694,
+  "control_diffs_median": 4000,
+  "candidate_diffs_median": 4000,
+  "control": [
+    {
+      "cpu_s": 3.4,
+      "elapsed_s": 0.9954,
+      "diff_ends": 4000,
+      "expected_diffs": 4000,
+      "users": 20,
+      "updates": 200
+    },
+    {
+      "cpu_s": 3.35,
+      "elapsed_s": 0.9946,
+      "diff_ends": 4000,
+      "expected_diffs": 4000,
+      "users": 20,
+      "updates": 200
+    },
+    {
+      "cpu_s": 3.35,
+      "elapsed_s": 0.9748,
+      "diff_ends": 4000,
+      "expected_diffs": 4000,
+      "users": 20,
+      "updates": 200
+    }
+  ],
+  "candidate": [
+    {
+      "cpu_s": 2.29,
+      "elapsed_s": 0.7225,
+      "diff_ends": 4000,
+      "expected_diffs": 4000,
+      "users": 20,
+      "updates": 200
+    },
+    {
+      "cpu_s": 2.28,
+      "elapsed_s": 0.7123,
+      "diff_ends": 4000,
+      "expected_diffs": 4000,
+      "users": 20,
+      "updates": 200
+    },
+    {
+      "cpu_s": 2.26,
+      "elapsed_s": 0.7463,
+      "diff_ends": 4000,
+      "expected_diffs": 4000,
+      "users": 20,
+      "updates": 200
+    }
+  ],
+  "note": "short 20-user screen after exact suffix delivery; not the 500/40 decision workload"
+}
