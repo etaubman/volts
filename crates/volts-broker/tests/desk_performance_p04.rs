@@ -14,11 +14,12 @@ type Ws =
 
 async fn start() -> (Arc<BrokerRuntime>, String, u16) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let admin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_bind = listener.local_addr().unwrap();
+    let admin_bind = admin.local_addr().unwrap();
     let config = BrokerConfig {
-        ws_bind: format!("127.0.0.1:{port}").parse().unwrap(),
-        admin_bind: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
+        ws_bind,
+        admin_bind,
         desk_performance: DeskPerformanceConfig {
             multi_topic_publish: true,
             ..DeskPerformanceConfig::default()
@@ -30,15 +31,14 @@ async fn start() -> (Arc<BrokerRuntime>, String, u16) {
     tokio::spawn({
         let rt = rt.clone();
         let state = rt.app_state(ready.clone(), None);
-        async move { rt.run_ws(state).await }
+        async move { rt.run_ws_on(listener, state).await }
     });
     tokio::spawn({
         let rt = rt.clone();
         let state = rt.app_state(ready, None);
-        async move { rt.run_admin(state).await }
+        async move { rt.run_admin_on(admin, state).await }
     });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    (rt, format!("ws://127.0.0.1:{port}/v1/ws"), port + 1)
+    (rt, format!("ws://{ws_bind}/v1/ws"), admin_bind.port())
 }
 
 async fn hello(url: &str) -> Ws {

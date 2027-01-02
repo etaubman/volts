@@ -137,7 +137,7 @@ impl Session {
             .map_err(|_| OFFLINE)
     }
 
-    async fn next(&mut self) -> Result<Value> {
+    pub(super) async fn next(&mut self) -> Result<Value> {
         loop {
             let frame = self.ws.next().await.ok_or(OFFLINE)?.map_err(|_| OFFLINE)?;
             let Message::Text(text) = frame else { continue };
