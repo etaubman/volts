@@ -145,6 +145,41 @@ window.VOLTS_CONTENT = {
           "terminal",
           "TypeScript client"
       ],
+      "python": [
+          "Guides",
+          "terminal",
+          "Python client"
+      ],
+      "java": [
+          "Guides",
+          "terminal",
+          "Java client"
+      ],
+      "csharp": [
+          "Guides",
+          "terminal",
+          ".NET client"
+      ],
+      "go": [
+          "Guides",
+          "terminal",
+          "Go client"
+      ],
+      "c": [
+          "Guides",
+          "terminal",
+          "C client"
+      ],
+      "cpp": [
+          "Guides",
+          "terminal",
+          "C++ client"
+      ],
+      "react": [
+          "Guides",
+          "terminal",
+          "React client"
+      ],
       "rust": [
           "Guides",
           "terminal",
@@ -244,6 +279,21 @@ window.VOLTS_CONTENT = {
           "Operations",
           "terminal",
           "Operations console"
+      ],
+      "connect": [
+          "Operations",
+          "terminal",
+          "VOLTS Connect (preview)"
+      ],
+      "native-codecs": [
+          "Operations",
+          "terminal",
+          "Native codecs (opt-in)"
+      ],
+      "qualification": [
+          "Operations",
+          "terminal",
+          "Test campaign"
       ],
       "screens": [
           "Operations",

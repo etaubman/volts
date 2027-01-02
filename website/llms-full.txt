@@ -31,6 +31,13 @@
 - [examples](https://volts.ethantaubman.com/#examples)
 - [sdks](https://volts.ethantaubman.com/#sdks)
 - [typescript](https://volts.ethantaubman.com/#typescript)
+- [python](https://volts.ethantaubman.com/#python)
+- [java](https://volts.ethantaubman.com/#java)
+- [csharp](https://volts.ethantaubman.com/#csharp)
+- [go](https://volts.ethantaubman.com/#go)
+- [c](https://volts.ethantaubman.com/#c)
+- [cpp](https://volts.ethantaubman.com/#cpp)
+- [react](https://volts.ethantaubman.com/#react)
 - [rust](https://volts.ethantaubman.com/#rust)
 - [binary](https://volts.ethantaubman.com/#binary)
 - [tools](https://volts.ethantaubman.com/#tools)
@@ -51,6 +58,9 @@
 - [monitoring](https://volts.ethantaubman.com/#monitoring)
 - [incidents](https://volts.ethantaubman.com/#incidents)
 - [console](https://volts.ethantaubman.com/#console)
+- [connect](https://volts.ethantaubman.com/#connect)
+- [native-codecs](https://volts.ethantaubman.com/#native-codecs)
+- [qualification](https://volts.ethantaubman.com/#qualification)
 - [screens](https://volts.ethantaubman.com/#screens)
 - [performance](https://volts.ethantaubman.com/#performance)
 - [changelog](https://volts.ethantaubman.com/#changelog)
@@ -189,7 +199,7 @@ Full steps: [Install and run](https://volts.ethantaubman.com/#quickstart). Then 
 
 ### Guides
 
-[Task recipes→](https://volts.ethantaubman.com/#guides)[Publish a document→](https://volts.ethantaubman.com/#publishing)[Subscribe with a snapshot→](https://volts.ethantaubman.com/#subscriptions)[Subscribe with a filter→](https://volts.ethantaubman.com/#filters)[Query with the fluent builder→](https://volts.ethantaubman.com/#query)[Views, joins and SQL Studio→](https://volts.ethantaubman.com/#views)[Claim work from a queue→](https://volts.ethantaubman.com/#queues)[Resume a subscription→](https://volts.ethantaubman.com/#reconnect)[Persist state across restarts→](https://volts.ethantaubman.com/#durability)[Replicate and fail over→](https://volts.ethantaubman.com/#clustering)[Run SDK examples→](https://volts.ethantaubman.com/#examples)[Choose a client→](https://volts.ethantaubman.com/#sdks)[TypeScript client→](https://volts.ethantaubman.com/#typescript)[Rust client→](https://volts.ethantaubman.com/#rust)[Decode a binary frame→](https://volts.ethantaubman.com/#binary)[Generate fixtures→](https://volts.ethantaubman.com/#tools)
+[Task recipes→](https://volts.ethantaubman.com/#guides)[Publish a document→](https://volts.ethantaubman.com/#publishing)[Subscribe with a snapshot→](https://volts.ethantaubman.com/#subscriptions)[Subscribe with a filter→](https://volts.ethantaubman.com/#filters)[Query with the fluent builder→](https://volts.ethantaubman.com/#query)[Views, joins and SQL Studio→](https://volts.ethantaubman.com/#views)[Claim work from a queue→](https://volts.ethantaubman.com/#queues)[Resume a subscription→](https://volts.ethantaubman.com/#reconnect)[Persist state across restarts→](https://volts.ethantaubman.com/#durability)[Replicate and fail over→](https://volts.ethantaubman.com/#clustering)[Run SDK examples→](https://volts.ethantaubman.com/#examples)[Choose a client→](https://volts.ethantaubman.com/#sdks)[TypeScript client→](https://volts.ethantaubman.com/#typescript)[Python client→](https://volts.ethantaubman.com/#python)[Java client→](https://volts.ethantaubman.com/#java)[.NET client→](https://volts.ethantaubman.com/#csharp)[Go client→](https://volts.ethantaubman.com/#go)[C client→](https://volts.ethantaubman.com/#c)[C++ client→](https://volts.ethantaubman.com/#cpp)[React client→](https://volts.ethantaubman.com/#react)[Rust client→](https://volts.ethantaubman.com/#rust)[Decode a binary frame→](https://volts.ethantaubman.com/#binary)[Generate fixtures→](https://volts.ethantaubman.com/#tools)
 
 ### API reference
 
@@ -201,7 +211,7 @@ Full steps: [Install and run](https://volts.ethantaubman.com/#quickstart). Then 
 
 ### Operations
 
-[Configure the broker→](https://volts.ethantaubman.com/#configuration)[Hardware sizing→](https://volts.ethantaubman.com/#sizing)[Health and metrics→](https://volts.ethantaubman.com/#monitoring)[Troubleshoot→](https://volts.ethantaubman.com/#incidents)[Operations console→](https://volts.ethantaubman.com/#console)[Console screenshots→](https://volts.ethantaubman.com/#screens)[Performance→](https://volts.ethantaubman.com/#performance)[Changelog→](https://volts.ethantaubman.com/#changelog)[About this guide→](https://volts.ethantaubman.com/#about)
+[Configure the broker→](https://volts.ethantaubman.com/#configuration)[Hardware sizing→](https://volts.ethantaubman.com/#sizing)[Health and metrics→](https://volts.ethantaubman.com/#monitoring)[Troubleshoot→](https://volts.ethantaubman.com/#incidents)[Operations console→](https://volts.ethantaubman.com/#console)[VOLTS Connect (preview)→](https://volts.ethantaubman.com/#connect)[Native codecs (opt-in)→](https://volts.ethantaubman.com/#native-codecs)[Test campaign→](https://volts.ethantaubman.com/#qualification)[Console screenshots→](https://volts.ethantaubman.com/#screens)[Performance→](https://volts.ethantaubman.com/#performance)[Changelog→](https://volts.ethantaubman.com/#changelog)[About this guide→](https://volts.ethantaubman.com/#about)
 
 ### Roadmap
 
@@ -209,7 +219,7 @@ Full steps: [Install and run](https://volts.ethantaubman.com/#quickstart). Then 
 
 ## Contents
 
-[**01**Install and run](https://volts.ethantaubman.com/#quickstart)[**02**Publish and subscribe](https://volts.ethantaubman.com/#first-reading)[**03**What's new](https://volts.ethantaubman.com/#whats-new)[**04**When to use Volts](https://volts.ethantaubman.com/#why-volts)[**05**Inspect frames locally](https://volts.ethantaubman.com/#lab)[**06**Data model](https://volts.ethantaubman.com/#concepts)[**07**Use cases](https://volts.ethantaubman.com/#use-cases)[**08**Live grid UI](https://volts.ethantaubman.com/#use-live-grid)[**09**Inter-host state sync](https://volts.ethantaubman.com/#use-replication)[**10**Shared-state cache](https://volts.ethantaubman.com/#use-cache)[**11**Dashboards and metrics](https://volts.ethantaubman.com/#use-dashboards)[**12**Work queue and jobs](https://volts.ethantaubman.com/#use-queues)[**13**Config and feature flags](https://volts.ethantaubman.com/#use-config)[**14**Event replay and audit](https://volts.ethantaubman.com/#use-replay)[**15**Collaborative app state](https://volts.ethantaubman.com/#use-collab)[**16**Task recipes](https://volts.ethantaubman.com/#guides)[**17**Publish a document](https://volts.ethantaubman.com/#publishing)[**18**Subscribe with a snapshot](https://volts.ethantaubman.com/#subscriptions)[**19**Subscribe with a filter](https://volts.ethantaubman.com/#filters)[**20**Query with the fluent builder](https://volts.ethantaubman.com/#query)[**21**Views, joins and SQL Studio](https://volts.ethantaubman.com/#views)[**22**Claim work from a queue](https://volts.ethantaubman.com/#queues)[**23**Resume a subscription](https://volts.ethantaubman.com/#reconnect)[**24**Persist state across restarts](https://volts.ethantaubman.com/#durability)[**25**Replicate and fail over](https://volts.ethantaubman.com/#clustering)[**26**Run SDK examples](https://volts.ethantaubman.com/#examples)[**27**Choose a client](https://volts.ethantaubman.com/#sdks)[**28**TypeScript client](https://volts.ethantaubman.com/#typescript)[**29**Rust client](https://volts.ethantaubman.com/#rust)[**30**Decode a binary frame](https://volts.ethantaubman.com/#binary)[**31**Generate fixtures](https://volts.ethantaubman.com/#tools)[**32**API reference](https://volts.ethantaubman.com/#api)[**33**Query builders](https://volts.ethantaubman.com/#query-builders)[**34**WebSocket commands](https://volts.ethantaubman.com/#wire)[**35**HTTP endpoints](https://volts.ethantaubman.com/#http)[**36**Error codes](https://volts.ethantaubman.com/#errors)[**37**System map](https://volts.ethantaubman.com/#architecture)[**38**Write path](https://volts.ethantaubman.com/#write-path)[**39**Read and subscription path](https://volts.ethantaubman.com/#read-path)[**40**Architecture deep dive](https://volts.ethantaubman.com/#architecture-detail)[**41**Latency](https://volts.ethantaubman.com/#latency)[**42**Guarantees and limits](https://volts.ethantaubman.com/#guarantees)[**43**Storage and recovery](https://volts.ethantaubman.com/#recovery)[**44**Configure the broker](https://volts.ethantaubman.com/#configuration)[**45**Hardware sizing](https://volts.ethantaubman.com/#sizing)[**46**Health and metrics](https://volts.ethantaubman.com/#monitoring)[**47**Troubleshoot](https://volts.ethantaubman.com/#incidents)[**48**Operations console](https://volts.ethantaubman.com/#console)[**49**Console screenshots](https://volts.ethantaubman.com/#screens)[**50**Performance](https://volts.ethantaubman.com/#performance)[**51**Changelog](https://volts.ethantaubman.com/#changelog)[**52**About this guide](https://volts.ethantaubman.com/#about)[**53**Roadmap](https://volts.ethantaubman.com/#roadmap)
+[**01**Install and run](https://volts.ethantaubman.com/#quickstart)[**02**Publish and subscribe](https://volts.ethantaubman.com/#first-reading)[**03**What's new](https://volts.ethantaubman.com/#whats-new)[**04**When to use Volts](https://volts.ethantaubman.com/#why-volts)[**05**Inspect frames locally](https://volts.ethantaubman.com/#lab)[**06**Data model](https://volts.ethantaubman.com/#concepts)[**07**Use cases](https://volts.ethantaubman.com/#use-cases)[**08**Live grid UI](https://volts.ethantaubman.com/#use-live-grid)[**09**Inter-host state sync](https://volts.ethantaubman.com/#use-replication)[**10**Shared-state cache](https://volts.ethantaubman.com/#use-cache)[**11**Dashboards and metrics](https://volts.ethantaubman.com/#use-dashboards)[**12**Work queue and jobs](https://volts.ethantaubman.com/#use-queues)[**13**Config and feature flags](https://volts.ethantaubman.com/#use-config)[**14**Event replay and audit](https://volts.ethantaubman.com/#use-replay)[**15**Collaborative app state](https://volts.ethantaubman.com/#use-collab)[**16**Task recipes](https://volts.ethantaubman.com/#guides)[**17**Publish a document](https://volts.ethantaubman.com/#publishing)[**18**Subscribe with a snapshot](https://volts.ethantaubman.com/#subscriptions)[**19**Subscribe with a filter](https://volts.ethantaubman.com/#filters)[**20**Query with the fluent builder](https://volts.ethantaubman.com/#query)[**21**Views, joins and SQL Studio](https://volts.ethantaubman.com/#views)[**22**Claim work from a queue](https://volts.ethantaubman.com/#queues)[**23**Resume a subscription](https://volts.ethantaubman.com/#reconnect)[**24**Persist state across restarts](https://volts.ethantaubman.com/#durability)[**25**Replicate and fail over](https://volts.ethantaubman.com/#clustering)[**26**Run SDK examples](https://volts.ethantaubman.com/#examples)[**27**Choose a client](https://volts.ethantaubman.com/#sdks)[**28**TypeScript client](https://volts.ethantaubman.com/#typescript)[**29**Python client](https://volts.ethantaubman.com/#python)[**30**Java client](https://volts.ethantaubman.com/#java)[**31**.NET client](https://volts.ethantaubman.com/#csharp)[**32**Go client](https://volts.ethantaubman.com/#go)[**33**C client](https://volts.ethantaubman.com/#c)[**34**C++ client](https://volts.ethantaubman.com/#cpp)[**35**React client](https://volts.ethantaubman.com/#react)[**36**Rust client](https://volts.ethantaubman.com/#rust)[**37**Decode a binary frame](https://volts.ethantaubman.com/#binary)[**38**Generate fixtures](https://volts.ethantaubman.com/#tools)[**39**API reference](https://volts.ethantaubman.com/#api)[**40**Query builders](https://volts.ethantaubman.com/#query-builders)[**41**WebSocket commands](https://volts.ethantaubman.com/#wire)[**42**HTTP endpoints](https://volts.ethantaubman.com/#http)[**43**Error codes](https://volts.ethantaubman.com/#errors)[**44**System map](https://volts.ethantaubman.com/#architecture)[**45**Write path](https://volts.ethantaubman.com/#write-path)[**46**Read and subscription path](https://volts.ethantaubman.com/#read-path)[**47**Architecture deep dive](https://volts.ethantaubman.com/#architecture-detail)[**48**Latency](https://volts.ethantaubman.com/#latency)[**49**Guarantees and limits](https://volts.ethantaubman.com/#guarantees)[**50**Storage and recovery](https://volts.ethantaubman.com/#recovery)[**51**Configure the broker](https://volts.ethantaubman.com/#configuration)[**52**Hardware sizing](https://volts.ethantaubman.com/#sizing)[**53**Health and metrics](https://volts.ethantaubman.com/#monitoring)[**54**Troubleshoot](https://volts.ethantaubman.com/#incidents)[**55**Operations console](https://volts.ethantaubman.com/#console)[**56**VOLTS Connect (preview)](https://volts.ethantaubman.com/#connect)[**57**Native codecs (opt-in)](https://volts.ethantaubman.com/#native-codecs)[**58**Test campaign](https://volts.ethantaubman.com/#qualification)[**59**Console screenshots](https://volts.ethantaubman.com/#screens)[**60**Performance](https://volts.ethantaubman.com/#performance)[**61**Changelog](https://volts.ethantaubman.com/#changelog)[**62**About this guide](https://volts.ethantaubman.com/#about)[**63**Roadmap](https://volts.ethantaubman.com/#roadmap)
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#home)
 
@@ -443,36 +453,38 @@ Add `AND /status = 'ONLINE'` and subscribe again. The completed reading disappea
 Shell
 
 ```
-git log v0.1.4..v0.2.0 --oneline
+git log v0.2.0..HEAD --merges --oneline | head
 ```
 
-Changes in [v0.2.0](https://github.com/etaubman/volts/releases/tag/v0.2.0) since tag v0.1.4. The [changelog](https://volts.ethantaubman.com/#changelog) has the release notes.
+Changes merged to main since v0.2.0. Release notes for v0.3.0 are drafted in PR #623—not duplicated here.
 
-## Shipped capabilities[#](https://volts.ethantaubman.com/#whats-new/whats-new-shipped)
+## Operations console[#](https://volts.ethantaubman.com/#whats-new/whats-new-console)
 
-v0.2.0 adds five Desk Performance broker switches, all off by default. `--dx-commit-wake` moves ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers from the 20 ms poll to a commit signal. `--multi-topic-publish` stages eligible volatile publishes by topic; dispatch is still serial, so no throughput benefit is claimed. `--dx-view-batches` and `--dx-share-plans` are reserved, and `--dx-plan-shadow` only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate `connect/` workspace; the broker does not start it, and no external adapter ships. See [Changelog](https://volts.ethantaubman.com/#changelog).
+Isolated preview subscriptions, live filter preview, pin/compare on orders, SDK recipe checks, `volts watch --stream` command export, Python/TypeScript starters, schema review, symbol lists, `DESCRIBE_TOPIC` inspect, tape truncation notice, offline Connect inspection, and dashboard qualification harness. See [Operations console](https://volts.ethantaubman.com/#console).
 
-v0.1.4 includes raw `SUBSCRIBE_VIEWPORT` windows, negotiated live queries, and opt-in transactions and named queues.
+## SDK streaming and conformance[#](https://volts.ethantaubman.com/#whats-new/whats-new-sdks)
 
-## New documentation[#](https://volts.ethantaubman.com/#whats-new/whats-new-docs)
+Shared `clients/conformance` suite for TypeScript, Python, Java, C#, Go, C, C++, and React; package verification and queue-timing tests. Entry points on each [client page](https://volts.ethantaubman.com/#sdks).
 
-This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.
+## Data safety[#](https://volts.ethantaubman.com/#whats-new/whats-new-recovery)
 
-## Remaining qualification[#](https://volts.ethantaubman.com/#whats-new/whats-new-gates)
+WAL instrumentation, compaction, directory checks, producer ledger, broker sync isolation, Windows native torn-tail repair, offline restore drills. See [Storage and recovery](https://volts.ethantaubman.com/#recovery)—recovery restores contiguous prefixes; compare receipts to recovered offsets.
 
-The paired performance gate, 500-user screen and 24-hour soak remain open. See [Changelog](https://volts.ethantaubman.com/#changelog).
+## Native codecs (opt-in)[#](https://volts.ethantaubman.com/#whats-new/whats-new-native)
 
-## Query builders[#](https://volts.ethantaubman.com/#whats-new/whats-new-query)
+Experimental SBE/Protobuf profiles via `native-codecs` build and codec flags. See [Native codecs](https://volts.ethantaubman.com/#native-codecs).
 
-[Query builders](https://volts.ethantaubman.com/#query-builders) · [Query with the fluent builder](https://volts.ethantaubman.com/#query) · [TypeScript query example](https://volts.ethantaubman.com/#examples/typescript-query)
+## VOLTS Connect preview[#](https://volts.ethantaubman.com/#whats-new/whats-new-connect)
 
-## Negotiated application APIs[#](https://volts.ethantaubman.com/#whats-new/whats-new-dx)
+F07–F10: control plane, reference bridge, Arrow/Parquet columnar, gRPC workers. F08 hour-long platform soak (#441) still outstanding. See [Connect](https://volts.ethantaubman.com/#connect).
 
-[Views, joins and SQL Studio](https://volts.ethantaubman.com/#views) · [API reference](https://volts.ethantaubman.com/#api) · [Changelog](https://volts.ethantaubman.com/#changelog)
+## Test campaign[#](https://volts.ethantaubman.com/#whats-new/whats-new-ci)
 
-## Use cases[#](https://volts.ethantaubman.com/#whats-new/whats-new-use)
+Q02/Q03/Q11/Q22 workflows, SDK and native CI, flake fixes. See [Test campaign](https://volts.ethantaubman.com/#qualification).
 
-[Use cases](https://volts.ethantaubman.com/#use-cases)
+## Earlier: v0.2.0 highlights[#](https://volts.ethantaubman.com/#whats-new/whats-new-v020)
+
+Desk Performance switches (off by default), query builders, use-case chapters, and Connect F00–F06 workspace scaffolding. See [Changelog](https://volts.ethantaubman.com/#changelog) for v0.2.0 detail.
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#whats-new)
 
@@ -2670,6 +2682,12 @@ React readers should render `useVoltsQuery` inside `VoltsProvider`, key rows by 
 
 [Application guide in this checkout](https://github.com/etaubman/volts/blob/main/docs/developer-experience.md)
 
+## Live JSON conformance[#](https://volts.ethantaubman.com/#sdks/sdks-live-conformance)
+
+Install `clients/conformance/requirements.txt`, then `bash clients/conformance/run.sh typescript` (or `python`, `java`, `c`, `cpp`, `csharp`, `go`, `react`). Each target runs ordered fixtures on disposable brokers: auth, publish/batch receipts, snapshot, orderBy, changefeed with optional commit-wake, bookmark reconnect, patch semantics, and slow-consumer refusal. Matrix: [SDK_CONFORMANCE.md](https://github.com/etaubman/volts/blob/main/docs/SDK_CONFORMANCE.md). This does not qualify binary codecs or replicated failover.
+
+Per-language entry points: [TypeScript](https://volts.ethantaubman.com/#typescript), [Python](https://volts.ethantaubman.com/#python), [Java](https://volts.ethantaubman.com/#java), [.NET](https://volts.ethantaubman.com/#csharp), [Go](https://volts.ethantaubman.com/#go), [C](https://volts.ethantaubman.com/#c), [C++](https://volts.ethantaubman.com/#cpp), [React](https://volts.ethantaubman.com/#react).
+
 [Open this chapter on the site](https://volts.ethantaubman.com/#sdks)
 
 # TypeScript client
@@ -2720,6 +2738,10 @@ The client then registers a wait for `UPSERT` before publishing a value update. 
 
 Try the [filtered snapshot](https://volts.ethantaubman.com/#examples/typescript-snapshot) with three sensors, then [finish an online sensor](https://volts.ethantaubman.com/#examples/typescript-filter-exit) to see why the reducer removes it.
 
+## Streaming entry points[#](https://volts.ethantaubman.com/#typescript/typescript-streaming)
+
+Wire: `VoltsSession.subscribe` / `unsubscribe` with `onData`. Application: `Client.connect`, then `Topic.watch` (snapshot-live SOW), `Topic.changes` / `changeBatches` (changefeed), and `Query.watch` (live query). See [conformance suite](https://volts.ethantaubman.com/#sdks/sdks-live-conformance).
+
 ## Keep replies and deliveries separate[#](https://volts.ethantaubman.com/#typescript/typescript-keep-replies-and-deliveries-separate)
 
 | Call | What to expect |
@@ -2741,6 +2763,162 @@ Use one reducer per subscription. `SnapshotEpoch` stages full rows until the end
 Keep offsets as decimal strings or convert them to `BigInt`. Validate numeric or nested fields at runtime because the typed row map assumes strings. After disconnecting, open a new session and [resume from a saved position](https://volts.ethantaubman.com/#examples/typescript-replay) or rebuild the view.
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#typescript)
+
+# Python client
+
+[Guide](https://volts.ethantaubman.com/#home) / Guides
+
+# Python client
+
+Open VoltsSession, subscribe to snapshot plus live rows, and match receipts to UPSERT frames.
+
+## Connect[#](https://volts.ethantaubman.com/#python/python-connect)
+
+`VoltsSession.open(url, token=…)` or `async with VoltsSession(…)` sends HELLO and validates WELCOME. Pass `changefeed=True` when you will send `SUBSCRIBE_CHANGES` yourself.
+
+## Snapshot and live stream[#](https://volts.ethantaubman.com/#python/python-streaming)
+
+`subscribe_sow(sid, topic, where=…)` registers a snapshot-live subscription. Drain with `receive()` or attach `on_data(handler)`. `subscribe_sow_sink` collects rows until `SNAPSHOT_END`. There is no high-level `Topic.changes()`; send wire frames when you need a changefeed.
+
+## Conformance[#](https://volts.ethantaubman.com/#python/python-conformance)
+
+From the repository root: `bash clients/conformance/run.sh python`. The shared suite covers auth, publish receipts, snapshot, orderBy, changefeed with commit-wake, bookmark reconnect, patch semantics, and slow-consumer refusal. See [Live JSON conformance](https://volts.ethantaubman.com/#sdks/sdks-live-conformance).
+
+Examples: [readings](https://volts.ethantaubman.com/#examples/python-readings), [snapshot](https://volts.ethantaubman.com/#examples/python-snapshot).
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#python)
+
+# Java client
+
+[Guide](https://volts.ethantaubman.com/#home) / Guides
+
+# Java client
+
+Connect with VoltsSession or VoltsPipelinedSession for async delivery streams.
+
+## Connect[#](https://volts.ethantaubman.com/#java/java-connect)
+
+`VoltsSession.connect(url, token)` for request/response style. `connectDx()` negotiates application extensions. `connectStreams()` requires `dx_changefeed_v1` in WELCOME.
+
+## Streaming[#](https://volts.ethantaubman.com/#java/java-streaming)
+
+`subscribe` / `unsubscribe` plus `receive()` on a blocking session. On `VoltsPipelinedSession`, use `subscribeAsync`, `unsubscribeAsync`, and `deliveries(sid, wait)` for fan-out. `NativeSession.subscriber()` serves SBE/Protobuf profiles when enabled on the broker.
+
+## Conformance[#](https://volts.ethantaubman.com/#java/java-conformance)
+
+`bash clients/conformance/run.sh java`. Examples: [readings](https://volts.ethantaubman.com/#examples/java-readings), [filter exit](https://volts.ethantaubman.com/#examples/java-filter-exit).
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#java)
+
+# .NET client
+
+[Guide](https://volts.ethantaubman.com/#home) / Guides
+
+# .NET client
+
+Use VoltsSession.ConnectAsync, ConnectDxAsync, or ConnectStreamsAsync for changefeed traffic.
+
+## Connect[#](https://volts.ethantaubman.com/#csharp/csharp-connect)
+
+`VoltsSession.ConnectAsync`, `ConnectDxAsync`, and `ConnectStreamsAsync` open the WebSocket and complete HELLO.
+
+## Streaming[#](https://volts.ethantaubman.com/#csharp/csharp-streaming)
+
+`SubscribeAsync` / `UnsubscribeAsync` with `ReceiveAsync` for queued events. For viewport or changefeed wire ops, use `SendFrameAsync` and `ReceiveFrameAsync` after `ConnectStreamsAsync`.
+
+## Conformance[#](https://volts.ethantaubman.com/#csharp/csharp-conformance)
+
+`bash clients/conformance/run.sh csharp`. Examples: [readings](https://volts.ethantaubman.com/#examples/csharp-readings), [unsubscribe](https://volts.ethantaubman.com/#examples/csharp-unsubscribe).
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#csharp)
+
+# Go client
+
+[Guide](https://volts.ethantaubman.com/#home) / Guides
+
+# Go client
+
+Use volts.Connect for reads with a background reader, or ConnectStream for manual SUBSCRIBE frames.
+
+## Connect[#](https://volts.ethantaubman.com/#go/go-connect)
+
+`volts.Connect(ctx, url, token)` starts a background reader. `volts.ConnectStream(ctx, url, token)` negotiates changefeed and leaves reads to `Stream.Send` / `Stream.Receive` (no background reader).
+
+## Reads and plans[#](https://volts.ethantaubman.com/#go/go-reads)
+
+`volts.OpenTopic` with your row type, then `Get`, `Query.Pages`, and related DX helpers on the opened topic. There are no typed publish helpers in this module yet.
+
+## Conformance[#](https://volts.ethantaubman.com/#go/go-conformance)
+
+`bash clients/conformance/run.sh go`.
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#go)
+
+# C client
+
+[Guide](https://volts.ethantaubman.com/#home) / Guides
+
+# C client
+
+Open a session with volts_session_open, volts_session_open_dx, or volts_session_open_streams.
+
+## Connect[#](https://volts.ethantaubman.com/#c/c-connect)
+
+`volts_session_open`, `volts_session_open_dx`, and `volts_session_open_streams` complete HELLO/WELCOME.
+
+## Streaming[#](https://volts.ethantaubman.com/#c/c-streaming)
+
+`volts_session_subscribe` then drain with `volts_session_next`. DX reads use `volts_session_read`. Copy borrowed fields before the next frame.
+
+## Conformance[#](https://volts.ethantaubman.com/#c/c-conformance)
+
+`bash clients/conformance/run.sh c`. Example: [readings](https://volts.ethantaubman.com/#examples/c-readings).
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#c)
+
+# C++ client
+
+[Guide](https://volts.ethantaubman.com/#home) / Guides
+
+# C++ client
+
+The C++17 Session wrapper owns frames; open_streams enables changefeed HELLO negotiation.
+
+## Connect[#](https://volts.ethantaubman.com/#cpp/cpp-connect)
+
+`volts::Session(url)`, `Session(Application{}, …)` for DX, and `Session::open_streams()` for changefeed.
+
+## Streaming[#](https://volts.ethantaubman.com/#cpp/cpp-streaming)
+
+`subscribe` plus `next()` or `visit()`. Example: [replay](https://volts.ethantaubman.com/#examples/cpp-replay).
+
+## Conformance[#](https://volts.ethantaubman.com/#cpp/cpp-conformance)
+
+`bash clients/conformance/run.sh cpp`.
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#cpp)
+
+# React client
+
+[Guide](https://volts.ethantaubman.com/#home) / Guides
+
+# React client
+
+React hooks wrap @volts/client; the package does not open sockets on its own.
+
+## Provider and hooks[#](https://volts.ethantaubman.com/#react/react-provider)
+
+Render `` after `Client.connect()`. `useVoltsQuery` drives `Query.watch()`. `useVoltsViewport` and `useVoltsAggregate` request ranked windows. `useVoltsRecord` and `useVoltsReplay` follow `Topic.changes()`. `useVoltsFrames` attaches to `VoltsSession.onData()`.
+
+## UI expectations[#](https://volts.ethantaubman.com/#react/react-ui)
+
+Key table rows by `row.key`. Hide stale rows until `status === "live"` after reconnect. The package does not negotiate tokens or endpoints by itself.
+
+## Conformance[#](https://volts.ethantaubman.com/#react/react-conformance)
+
+`bash clients/conformance/run.sh react` exercises hooks against the shared fixtures.
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#react)
 
 # Rust client
 
@@ -15936,6 +16114,12 @@ Source: `crates/volts-broker/src/subscriber_delivery.rs` and `docs/protocol.md`.
 
 Snapshot catch-up hold defaults to `DEFAULT_SNAPSHOT_CATCHUP_BYTES = 64 MiB`.
 
+## Offline restore drill[#](https://volts.ethantaubman.com/#architecture-detail/arch-recovery-drill)
+
+`recovery_drill` clones a data directory at a verified cut, rotates WAL segments, and excludes a bad interior record. Compare digests only on scratch copies; opening storage can mutate files during recovery. See [recovery-drill.md](https://github.com/etaubman/volts/blob/main/docs/recovery-drill.md) and [torn tail handling](https://volts.ethantaubman.com/#recovery/recovery-torn-tail).
+
+Native roots use `scripts/native_recovery.py` separately from R2 JSON journals.
+
 ## Guarantees and limits[#](https://volts.ethantaubman.com/#architecture-detail/arch-guarantees)
 
 | Guarantee | Why it holds |
@@ -16149,6 +16333,15 @@ Replication is asynchronous by default. With synchronous acknowledgement enabled
 - **Verify the new history.** Promotion persists a higher leadership epoch and topic start positions. Verify the client-facing role and epoch. Reconcile any missing writes before reopening traffic.
 
 - **Repair readers.** A client can present the highest epoch it has seen. A shorter history on the new leader requires reconciliation. Discard incompatible caches and use a fresh image where necessary.
+
+## Torn tail and sealed segments[#](https://volts.ethantaubman.com/#recovery/recovery-torn-tail)
+
+On restart, an incomplete final record at the end of the active segment may be truncated when it lies beyond the synced offset. Interior checksum errors, gaps, or torn sealed segments stop recovery and require restore from backup. A read-only restart leaves an eligible incomplete tail untouched; a writer may repair the tail in controlled drills. This behavior does not guarantee that every acknowledged write survives arbitrary failure—compare `achieved` on receipts with the recovered offset and row samples. See [recovery runbook](https://github.com/etaubman/volts/blob/main/docs/runbooks/recovery.md) and [native-storage.md](https://github.com/etaubman/volts/blob/main/docs/native-storage.md) for the separate native journal.
+
+## Recovery drill[#](https://volts.ethantaubman.com/#recovery/recovery-drill)
+
+Work from a stopped copy of the entire data directory. Verify offsets against client receipts before resuming traffic. Gates `V17`–`V19` and `P05` exercise crash and corruption classes in CI. `volts-durable-cli backup-meta` reads `manifest.json`; digest opens storage and may recover—digest alone cannot prove all acknowledged writes are in a backup.
+
 The two-node replication path has no majority vote. The separate file-lock election harness coordinates leadership without shipping data. Automatic promotion is disabled by default. See [Replication and failover](https://volts.ethantaubman.com/#clustering) for the isolated two-process exercise.
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#recovery)
@@ -16239,6 +16432,35 @@ curl -fsS "$ADMIN/readyz" | jq '{status,sowTopicCount,replication}'
 ```
 
 For the last launch expect `demo: false`, `durable: true`, generation `g1` and `wsPath: "/v1/ws"`. A port conflict can occur after the startup banner. Check the listener logs and the HTTP response together.
+
+## Native codec flags (opt-in)[#](https://volts.ethantaubman.com/#configuration/configuration-native-codecs)
+
+Require `cargo build --features native-codecs`. All default to off/disabled unless noted.
+
+| Flag | Default | Notes |
+| --- | --- | --- |
+| `--codec-registry` | off | Requires matching `--codec-layout` per `--topic-manifest` |
+| `--codec-layout` | none | Repeat per manifest; layout sidecar JSON |
+| `--enable-protobuf` | off | Experimental Protobuf profile where declared |
+| `--native-data-dir` | none | Conflicts with `--data-dir` |
+| `--create-native-root` | off | First start on an empty native root only |
+| `--native-mixed` | off | Authorized JSON reads on mapped native topics |
+| `--native-read-only` | off | Recover native state; refuse native writes |
+| `--native-no-bind` | off | Recovery reader: suppress native WS negotiation |
+
+## `volts watch` streaming (application CLI)[#](https://volts.ethantaubman.com/#configuration/configuration-volts-cli-watch)
+
+Built from `volts-cli`. Requires `--endpoint` and `--format jsonl` when using `--stream`.
+
+| Flag | Default | Notes |
+| --- | --- | --- |
+| `--stream` | off | Topic subscription JSONL; conflicts with non-stream `--limit` |
+| `--follow` | off | Requires `--stream`; continues after init |
+| `--resume PATH` | none | Bookmark JSON; requires `--follow` |
+| `--changes N` | none | Stop after N live changes; requires `--follow` |
+| `--max-pages` | 4096 | Init row/replay frames; requires `--stream` |
+| `--max-bytes` | 16777216 | Init budget and max live frame size |
+| `--deadline-ms` | 300000 for stream | Bounds the whole operation |
 
 ## Resolve overrides[#](https://volts.ethantaubman.com/#configuration/configuration-resolve-overrides)
 
@@ -16946,7 +17168,125 @@ The endpoint selector changes the WebSocket and remembers the choice in browser 
 
 The bundled static server hosts the compiled files. For a deployed console, arrange a same-origin reverse proxy for the HTTP and WebSocket paths or configure those addresses at build time. The local example assumes an isolated development broker. The standard console connection does not supply a HELLO token or an admin bearer header.
 
+## Subscription isolation[#](https://volts.ethantaubman.com/#console/console-subscription-isolation)
+
+SOW filter **Preview** opens a separate subscription id so the working grid keeps updating while the candidate completes. Counts and sample keys can differ from the accepted filter because the two observations have independent cuts. **Apply** retires the previous subscription. Preview expires after 30 seconds or 8 MiB of re-encoded UTF-8 input.
+
+## Pin and compare[#](https://volts.ethantaubman.com/#console/console-pin-compare)
+
+**Pin order** keeps a selected image after tape eviction. **Compare with latest** reads the same key from the accepted view even when the display is paused. The comparison does not reconstruct intervening history. **Follow again** releases the pair.
+
+## Copy `volts watch --stream`[#](https://volts.ethantaubman.com/#console/console-watch-cli)
+
+In **Live Stream & SOW**, pick snapshot mode and **Copy command**. The generated command uses `volts --endpoint … --format jsonl watch events --stream` with optional `--follow`, `--resume processed.json`, `--changes N`, `--max-pages` (default 4096), and `--max-bytes` (default 16 MiB). Exit codes 3/6/7/9/10 mark auth, connection, stale history, output, and budget failures. Build `volts-cli` from this checkout.
+
+## Recipe checks and starters[#](https://volts.ethantaubman.com/#console/console-recipe-starter)
+
+**Demo & Load**: **Copy check** runs `./examples/run --check --json ` locally; paste JSON into the report box for timings. **Create starter** downloads a Python or TypeScript tar with pinned SDK hashes and a test broker script.
+
+## Schemas, symbols, active topic[#](https://volts.ethantaubman.com/#console/console-schemas-symbols)
+
+**Schemas**: paste manifests for strict review and codegen. **Symbols** adds `/symbol IN (…)` to the draft filter (up to 256 symbols). **Inspect active topic** uses `DESCRIBE_TOPIC` via negotiated dx_read when available to show generation, offset, key field, and schema fingerprint—no compatibility verdict when undeclared.
+
+## Tape truncation warning[#](https://volts.ethantaubman.com/#console/console-tape-truncation)
+
+When pause tape overflows the 400-entry buffer, resume shows how many incoming frames fell outside the retained window (before display filtering). This counts tape churn, not broker loss.
+
+## Connections offline[#](https://volts.ethantaubman.com/#console/console-connections-offline)
+
+Open with `?connections=offline` and load an inspection report (≤500 routes, 512 KiB). See [VOLTS Connect (preview)](https://volts.ethantaubman.com/#connect).
+
+## Dashboard qualification[#](https://volts.ethantaubman.com/#console/console-qualification)
+
+`apps/console/qualification.mjs` drives isolated Chromium profiles against the built console. Negative control must fail a false LIVE badge; hidden-tab and long-soak profiles check reconnect and memory regressions. See [Test campaign](https://volts.ethantaubman.com/#qualification).
+
 [Open this chapter on the site](https://volts.ethantaubman.com/#console)
+
+# VOLTS Connect (preview)
+
+[Guide](https://volts.ethantaubman.com/#home) / Operations
+
+# VOLTS Connect (preview)
+
+Preview integration workspace: bridge verification, columnar transfers, and gRPC workers. Not started by the broker.
+
+## F07 — Control plane (preview)[#](https://volts.ethantaubman.com/#connect/connect-f07)
+
+Admin service `connect-admin` on loopback: bounded bodies, role separation (viewer / operator / recovery-admin), pause/resume, secret rotation, TLS reload, SQLite audit. See [connect/control.md](https://github.com/etaubman/volts/blob/main/docs/connect/control.md).
+
+## F08 — Reference bridge (preview)[#](https://volts.ethantaubman.com/#connect/connect-f08)
+
+`connect-testkit` smoke (128 effects, three restarts) and soak (four effects/s for one hour with broker kills) run in local Docker. `check-reference` and `regression screen` verify logical ledgers. **F08 platform soak acceptance (issue #441) remains open**: the documented hour-long campaign with 100 seeded restarts and the disabled-core regression screen is not yet qualified for production claims. See [connect/reference.md](https://github.com/etaubman/volts/blob/main/docs/connect/reference.md).
+
+## F09 — Columnar transfer (preview)[#](https://volts.ethantaubman.com/#connect/connect-f09)
+
+Arrow IPC and Parquet segments with hash-checked publish and cursor resume. No throughput tier is claimed. See [connect/columnar.md](https://github.com/etaubman/volts/blob/main/docs/connect/columnar.md).
+
+## F10 — gRPC workers (preview)[#](https://volts.ethantaubman.com/#connect/connect-f10)
+
+Bidirectional gRPC over a Unix socket with dedicated UID, SQLite task queue, epoch fencing, and credit-based delivery. Uncertain outcomes block automatic retry. See [connect/workers.md](https://github.com/etaubman/volts/blob/main/docs/connect/workers.md).
+
+## Console offline inspection[#](https://volts.ethantaubman.com/#connect/connect-console)
+
+`volts-connect inspect route.json other.json` emits a static plan report. Open the console with `?connections=offline` to read it—no live Connect traffic. See [Operations console](https://volts.ethantaubman.com/#console/console-connections-offline).
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#connect)
+
+# Native codecs (opt-in)
+
+[Guide](https://volts.ethantaubman.com/#home) / Operations
+
+# Native codecs (opt-in)
+
+Experimental SBE and Protobuf WebSocket profiles. Off by default; requires native-codecs build and codec flags.
+
+## Enable on a broker[#](https://volts.ethantaubman.com/#native-codecs/native-codecs-enable)
+
+Shell
+
+```
+cargo build --locked -p volts-broker --features native-codecs --bin volts-broker
+target/debug/volts-broker --codec-registry --topic-manifest spec/sbe/v1/quote.yaml \
+  --codec-layout spec/sbe/v1/quote.layout.json
+```
+
+Optional flags: `--enable-protobuf`, `--native-mixed` (JSON business access on mapped topics), `--native-data-dir` (separate journal root; conflicts with `--data-dir`), `--create-native-root` (first start only), `--native-read-only`, `--native-no-bind`. See [Configure the broker](https://volts.ethantaubman.com/#configuration) and [native-codecs.md](https://github.com/etaubman/volts/blob/main/docs/native-codecs.md).
+
+## Qualification status[#](https://volts.ethantaubman.com/#native-codecs/native-codecs-qual)
+
+CI builds and tests handshake refusals, storage vectors, and fault matrices. No production throughput or availability claim is made. See [native-qualification.md](https://github.com/etaubman/volts/blob/main/docs/native-qualification.md).
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#native-codecs)
+
+# Test campaign
+
+[Guide](https://volts.ethantaubman.com/#home) / Operations
+
+# Test campaign
+
+What scheduled CI and local gates check. This is evidence inventory, not a product guarantee.
+
+## SDK and packages[#](https://volts.ethantaubman.com/#qualification/qualification-sdk)
+
+`clients/conformance/run.sh` runs the shared live JSON suite per language. `python3 clients/conformance/quickstarts.py` exercises quickstarts on disposable brokers. Package layout checks live under `clients/conformance/packages.py`. See [Live JSON conformance](https://volts.ethantaubman.com/#sdks/sdks-live-conformance).
+
+## WAL, crash, and recovery[#](https://volts.ethantaubman.com/#qualification/qualification-wal)
+
+Strict-crash and strict-sync workflows run Q02 matrices (process boundaries, WAL fault injection, sync modes). Desk-recovery runs scroll/filter/reconnect cases. `qualify_durability.py` tiers PR, nightly, and native replication JSON scenarios. Offline partition restore drills match `docs/recovery-drill.md`. Windows native torn-tail repair is covered in native storage tests—only incomplete unsynced active tails are eligible for truncation.
+
+## Desk Q03 and Q22[#](https://volts.ethantaubman.com/#qualification/qualification-desk)
+
+Q03 cost/release/browser gates measure scheduled load and UI cadence; browser ten-window qualification may be blocked on the host. Q22 release pairing compares control and candidate builds with audit JSON gates. See [q03-release.md](https://github.com/etaubman/volts/blob/main/docs/desk-performance/q03-release.md) and [q22-release.md](https://github.com/etaubman/volts/blob/main/docs/q22-release.md).
+
+## Console and Connect[#](https://volts.ethantaubman.com/#qualification/qualification-console)
+
+Console `qualification.mjs` checks hidden reconnect, negative LIVE badge control, and long soak tolerances. Connect Q04 runs twelve functional Docker cases. Connect F08 soak acceptance remains open ([F08 bridge](https://volts.ethantaubman.com/#connect/connect-f08)).
+
+## Flake and cache fixes[#](https://volts.ethantaubman.com/#qualification/qualification-flakes)
+
+Recent CI work pins toolchain caches, stabilizes bookmark and SDK workflows, and separates strict-sync timing from desk fan-out tests. Failures still require log inspection—green only means the checked assertion passed in CI.
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#qualification)
 
 # Console screenshots
 
