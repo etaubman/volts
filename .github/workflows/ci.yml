@@ -385,7 +385,8 @@ jobs:
   verify-r5:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
+    # The C05 wall-clock samples must not share a host with sibling builds.
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -414,6 +415,29 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id C07
           cargo run --locked -p volts-xtask --release -- verify --id U08
           cargo run --locked -p volts-xtask --release -- verify --id X15
+      - name: Exercise the CI sampling plan 50 consecutive times
+        if: github.event_name == 'pull_request'
+        env:
+          VOLTS_CI: "1"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- crates/volts-parity/src/{stats,perf_lab}.rs; then
+            exit 0
+          fi
+          for i in {1..50}; do
+            echo "C05 observation $i"
+            target/release/volts-xtask verify --id C05
+            mkdir -p "target/evidence/C05/run-$i"
+            cp target/evidence/C05/{manifest,trials}.json "target/evidence/C05/run-$i/"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c05-trials
+          path: target/evidence/C05/
+          if-no-files-found: warn
 
   verify-r6:
     needs: changes
