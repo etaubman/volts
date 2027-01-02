@@ -2,7 +2,7 @@
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for Volts on main, released as v0.2.0. The previous product tag is v0.1.4 (35804e91). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for Volts on main since v0.2.0 (v0.3.0 release notes: see PR #623 on GitHub). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
@@ -16,7 +16,7 @@ This is the developer guide for Volts on main, released as v0.2.0. The previous 
 - [What is Volts?](https://volts.ethantaubman.com/#home): Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.
 - [Install and run](https://volts.ethantaubman.com/#quickstart): Run one temporary-broker example, then keep a broker only if you need to inspect the result.
 - [Publish and subscribe](https://volts.ethantaubman.com/#first-reading): Publish one document, subscribe with a filter, then match the live update to the ACK.
-- [What's new](https://volts.ethantaubman.com/#whats-new): Changes in v0.2.0 since tag v0.1.4. The changelog has the release notes.
+- [What's new](https://volts.ethantaubman.com/#whats-new): Changes merged to main since v0.2.0. Release notes for v0.3.0 are drafted in PR #623—not duplicated here.
 - [When to use Volts](https://volts.ethantaubman.com/#why-volts): Use Volts when a client needs the current keyed document and later changes on one subscription.
 - [Inspect frames locally](https://volts.ethantaubman.com/#lab): Step through HELLO, PUBLISH, SUBSCRIBE and FILTER_EXIT frames in the browser. This page does not connect to a broker.
 - [Data model](https://volts.ethantaubman.com/#concepts): A topic stores the latest JSON document for each key. A subscription can snapshot matching rows, then receive later changes.
@@ -42,6 +42,13 @@ This is the developer guide for Volts on main, released as v0.2.0. The previous 
 - [Run SDK examples](https://volts.ethantaubman.com/#examples): Each program starts a fresh broker, runs one task, and checks the frames it receives.
 - [Choose a client](https://volts.ethantaubman.com/#sdks): Each SDK in this checkout speaks JSON over WebSocket for live traffic.
 - [TypeScript client](https://volts.ethantaubman.com/#typescript): Open a TypeScript session, publish one document, and match the live update.
+- [Python client](https://volts.ethantaubman.com/#python): Open VoltsSession, subscribe to snapshot plus live rows, and match receipts to UPSERT frames.
+- [Java client](https://volts.ethantaubman.com/#java): Connect with VoltsSession or VoltsPipelinedSession for async delivery streams.
+- [.NET client](https://volts.ethantaubman.com/#csharp): Use VoltsSession.ConnectAsync, ConnectDxAsync, or ConnectStreamsAsync for changefeed traffic.
+- [Go client](https://volts.ethantaubman.com/#go): Use volts.Connect for reads with a background reader, or ConnectStream for manual SUBSCRIBE frames.
+- [C client](https://volts.ethantaubman.com/#c): Open a session with volts_session_open, volts_session_open_dx, or volts_session_open_streams.
+- [C++ client](https://volts.ethantaubman.com/#cpp): The C++17 Session wrapper owns frames; open_streams enables changefeed HELLO negotiation.
+- [React client](https://volts.ethantaubman.com/#react): React hooks wrap @volts/client; the package does not open sockets on its own.
 - [Rust client](https://volts.ethantaubman.com/#rust): Open a Rust failover session, publish one document, and match the live event.
 - [Decode a binary frame](https://volts.ethantaubman.com/#binary): Decode the golden flux.bin.v1 fixture before using a binary adapter.
 - [Generate fixtures](https://volts.ethantaubman.com/#tools): Offline fixtures check codecs and traces. Live checks need an isolated broker.
@@ -62,6 +69,9 @@ This is the developer guide for Volts on main, released as v0.2.0. The previous 
 - [Health and metrics](https://volts.ethantaubman.com/#monitoring): Check probes, topic offsets, current rows and subscriber queues.
 - [Troubleshoot](https://volts.ethantaubman.com/#incidents): Compare the receipt, topic row and subscriber frame, then retest the first divergence.
 - [Operations console](https://volts.ethantaubman.com/#console): The console reads the client WebSocket and the admin HTTP listener.
+- [VOLTS Connect (preview)](https://volts.ethantaubman.com/#connect): Preview integration workspace: bridge verification, columnar transfers, and gRPC workers. Not started by the broker.
+- [Native codecs (opt-in)](https://volts.ethantaubman.com/#native-codecs): Experimental SBE and Protobuf WebSocket profiles. Off by default; requires native-codecs build and codec flags.
+- [Test campaign](https://volts.ethantaubman.com/#qualification): What scheduled CI and local gates check. This is evidence inventory, not a product guarantee.
 - [Console screenshots](https://volts.ethantaubman.com/#screens): Eight console screenshots from an isolated development broker.
 - [Performance](https://volts.ethantaubman.com/#performance): Recorded WSL2 measurements, methods and CSV archives.
 - [Changelog](https://volts.ethantaubman.com/#changelog): Release notes for Volts, starting with v0.1.4.

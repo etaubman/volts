@@ -1,6 +1,17 @@
 // Rebuild navigation, home, generated chapters, use cases and llms exports.
 import { readFile, writeFile } from "node:fs/promises";
 import { loadRoadmap, renderRoadmapBody, renderRoadmapMarkdown } from "./roadmap-page.mjs";
+import {
+  extraChapters,
+  extraLeads,
+  extraPages,
+  recoveryAugment,
+  recoveryPageExtra,
+  sdksConformanceSection,
+  consoleV030Sections,
+  configurationNativeFlags,
+  whatsNewV030,
+} from "./site-v030-content.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -74,6 +85,7 @@ const chapters = [
   ["examples", "Guides", "Run SDK examples"],
   ["sdks", "Guides", "Choose a client"],
   ["typescript", "Guides", "TypeScript client"],
+  ...extraChapters.slice(0, 7),
   ["rust", "Guides", "Rust client"],
   ["binary", "Guides", "Decode a binary frame"],
   ["tools", "Guides", "Generate fixtures"],
@@ -94,6 +106,7 @@ const chapters = [
   ["monitoring", "Operations", "Health and metrics"],
   ["incidents", "Operations", "Troubleshoot"],
   ["console", "Operations", "Operations console"],
+  ...extraChapters.slice(7),
   ["screens", "Operations", "Console screenshots"],
   ["performance", "Operations", "Performance"],
   ["changelog", "Operations", "Changelog"],
@@ -140,7 +153,8 @@ const leads = {
   guides: "Short task recipes with the commands and programs in this checkout.",
   changelog: "Release notes for Volts, starting with v0.1.4.",
   about: "Developer documentation for Volts JSON v1 and broker operation.",
-  "whats-new": "Changes in v0.2.0 since tag v0.1.4. The changelog has the release notes.",
+  "whats-new": "Changes merged to main since v0.2.0. Release notes for v0.3.0 are drafted in PR #623—not duplicated here.",
+  ...extraLeads,
   "use-cases": "Each page is a deployment pattern with real flags, client calls and limits.",
   "use-live-grid": "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
   "use-replication": "A second host needs the same keyed documents and a rehearsed promotion path.",
@@ -656,6 +670,39 @@ for (let i = 0; i < pageStarts.length; i++) {
   extracted[key] = chunk.trim();
 }
 
+if (!extracted.console.includes("console-watch-cli")) {
+  extracted.console = extracted.console.replace(
+    /<div class="pager">/,
+    `${consoleV030Sections()}<div class="pager">`,
+  );
+}
+if (!extracted.sdks.includes("sdks-live-conformance")) {
+  extracted.sdks = extracted.sdks.replace(
+    /<div class="pager">/,
+    `${sdksConformanceSection()}<div class="pager">`,
+  );
+}
+if (!extracted.recovery.includes("recovery-torn-tail")) {
+  extracted.recovery = extracted.recovery.replace(
+    /<blockquote>/,
+    `${recoveryPageExtra()}<blockquote>`,
+  );
+}
+if (!extracted.configuration.includes("configuration-native-codecs")) {
+  extracted.configuration = extracted.configuration.replace(
+    /<h2 id="configuration-resolve-overrides">/,
+    `${configurationNativeFlags()}<h2 id="configuration-resolve-overrides">`,
+  );
+}
+if (!extracted.typescript.includes("typescript-streaming")) {
+  extracted.typescript = extracted.typescript.replace(
+    /<h2 id="typescript-keep-replies-and-deliveries-separate">/,
+    `<h2 id="typescript-streaming">Streaming entry points<a class="anchor" href="#typescript/typescript-streaming">#</a></h2>
+<p>Wire: <code>VoltsSession.subscribe</code> / <code>unsubscribe</code> with <code>onData</code>. Application: <code>Client.connect</code>, then <code>Topic.watch</code> (snapshot-live SOW), <code>Topic.changes</code> / <code>changeBatches</code> (changefeed), and <code>Query.watch</code> (live query). See <a href="#sdks/sdks-live-conformance">conformance suite</a>.</p>
+<h2 id="typescript-keep-replies-and-deliveries-separate">`,
+  );
+}
+
 const proseFixes = [
   ["An reading book as of a cut", "A snapshot of current rows as of a cut"],
   ["FIFO reading per session", "FIFO order per session"],
@@ -700,6 +747,7 @@ function retitle(chunk, key, title) {
 }
 
 extracted.api = extracted.api.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.api}</div><div class="pager">`);
+generated.architecture = recoveryAugment(generated.architecture);
 extracted["architecture-detail"] = extracted["architecture-detail"].replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.architecture}</div><div class="pager">`);
 extracted.guides = extracted.guides.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.guides}</div><div class="pager">`);
 extracted.changelog = extracted.changelog.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.changelog}</div><div class="pager">`);
@@ -792,21 +840,10 @@ const home = `<section class="page home" data-key="home" id="page-home">
 
 const newPages = {
   roadmap: renderRoadmapBody(roadmapData),
-  "whats-new": `${codebox("Shell", "git log v0.1.4..v0.2.0 --oneline")}
-<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.2.0">v0.2.0</a> since tag v0.1.4. The <a href="#changelog">changelog</a> has the release notes.</p>
-<h2 id="whats-new-shipped">Shipped capabilities<a class="anchor" href="#whats-new/whats-new-shipped">#</a></h2>
-<p>v0.2.0 adds five Desk Performance broker switches, all off by default. <code>--dx-commit-wake</code> moves ordinary <code>SUBSCRIBE_QUERY</code> and <code>SUBSCRIBE_CHANGES</code> workers from the 20 ms poll to a commit signal. <code>--multi-topic-publish</code> stages eligible volatile publishes by topic; dispatch is still serial, so no throughput benefit is claimed. <code>--dx-view-batches</code> and <code>--dx-share-plans</code> are reserved, and <code>--dx-plan-shadow</code> only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate <code>connect/</code> workspace; the broker does not start it, and no external adapter ships. See <a href="#changelog">Changelog</a>.</p>
-<p>v0.1.4 includes raw <code>SUBSCRIBE_VIEWPORT</code> windows, negotiated live queries, and opt-in transactions and named queues.</p>
-<h2 id="whats-new-docs">New documentation<a class="anchor" href="#whats-new/whats-new-docs">#</a></h2>
-<p>This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.</p>
-<h2 id="whats-new-gates">Remaining qualification<a class="anchor" href="#whats-new/whats-new-gates">#</a></h2>
-<p>The paired performance gate, 500-user screen and 24-hour soak remain open. See <a href="#changelog">Changelog</a>.</p>
-<h2 id="whats-new-query">Query builders<a class="anchor" href="#whats-new/whats-new-query">#</a></h2>
-<p><a href="#query-builders">Query builders</a> · <a href="#query">Query with the fluent builder</a> · <a href="#examples/typescript-query">TypeScript query example</a></p>
-<h2 id="whats-new-dx">Negotiated application APIs<a class="anchor" href="#whats-new/whats-new-dx">#</a></h2>
-<p><a href="#views">Views, joins and SQL Studio</a> · <a href="#api">API reference</a> · <a href="#changelog">Changelog</a></p>
-<h2 id="whats-new-use">Use cases<a class="anchor" href="#whats-new/whats-new-use">#</a></h2>
-<p><a href="#use-cases">Use cases</a></p>`,
+  "whats-new": `${codebox("Shell", "git log v0.2.0..HEAD --merges --oneline | head")}${whatsNewV030()}
+<h2 id="whats-new-v020">Earlier: v0.2.0 highlights<a class="anchor" href="#whats-new/whats-new-v020">#</a></h2>
+<p>Desk Performance switches (off by default), query builders, use-case chapters, and Connect F00–F06 workspace scaffolding. See <a href="#changelog">Changelog</a> for v0.2.0 detail.</p>`,
+  ...extraPages,
   query: `${codebox("TypeScript", `const page = await topic.query().where(eq("status", { type: "string", value: "ONLINE" }))
   .select("status", "value").orderBy("value", "desc").limit(20).get(20);`)}
 <p class="lead">TypeScript <code>Topic.query()</code> returns a fluent <code>Query</code>. Other SDKs send a JSON plan.</p>
@@ -1072,7 +1109,7 @@ const llms = `# Volts · Developer guide
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for Volts on main, released as v0.2.0. The previous product tag is v0.1.4 (35804e91). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for Volts on main since v0.2.0 (v0.3.0 release notes: see PR #623 on GitHub). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
