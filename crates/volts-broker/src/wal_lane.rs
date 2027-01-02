@@ -88,6 +88,7 @@ fn wal_lane_knobs() -> WalLaneKnobs {
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static TEST_STRICT_DEPTH: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     pub(crate) static TEST_COHERENT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
@@ -107,6 +108,10 @@ pub fn bound_sync_spawn_enabled() -> bool {
 
 /// Bounded pipelined strict durable receipt runs per session (0 disables pipelining).
 pub fn strict_receipt_pipeline_depth() -> usize {
+    #[cfg(test)]
+    if let Some(depth) = TEST_STRICT_DEPTH.get() {
+        return depth;
+    }
     wal_lane_knobs().strict_receipt_pipeline_depth
 }
 

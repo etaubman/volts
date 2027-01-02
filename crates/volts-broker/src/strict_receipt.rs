@@ -13,6 +13,10 @@ use crate::ack::Ack;
 use crate::durable_lane::{DurableLane, HoldReceiptClassifier};
 use volts_types::VoltsError;
 
+#[cfg(test)]
+#[path = "../tests/support/strict_queue.rs"]
+mod review;
+
 pub(crate) type StrictWriteResult = (String, Result<Ack, VoltsError>);
 
 pub(crate) struct PendingStrictRun {
@@ -74,6 +78,10 @@ impl StrictReceiptQueue {
         let Some(run) = self.runs.front() else {
             return std::future::pending::<()>().await;
         };
+        #[cfg(test)]
+        if let Some(gate) = review::paused() {
+            gate.notified().await;
+        }
         let progress = run.lane.receipt_progress().notified();
         tokio::pin!(progress);
         progress.as_mut().enable();
@@ -90,9 +98,14 @@ impl StrictReceiptQueue {
         }
         let outcomes = run.results.len();
         let bytes = run.outcome_bytes;
-        self.runs.len() < depth
+        let fits = self.runs.len() < depth
             && self.outcomes.saturating_add(outcomes) <= Self::max_outcomes()
-            && self.bytes.saturating_add(bytes) <= Self::max_bytes()
+            && self.bytes.saturating_add(bytes) <= Self::max_bytes();
+        #[cfg(test)]
+        if !fits {
+            review::observe(self, review::Event::Full);
+        }
+        fits
     }
 
     pub fn park(&mut self, run: PendingStrictRun) {
@@ -100,16 +113,24 @@ impl StrictReceiptQueue {
         self.outcomes = self.outcomes.saturating_add(run.results.len());
         self.bytes = self.bytes.saturating_add(run.outcome_bytes);
         self.runs.push_back(run);
+        #[cfg(test)]
+        review::observe(self, review::Event::Park);
     }
 
     pub fn pop_front(&mut self) -> Option<PendingStrictRun> {
         let run = self.runs.pop_front()?;
         self.outcomes = self.outcomes.saturating_sub(run.results.len());
         self.bytes = self.bytes.saturating_sub(run.outcome_bytes);
+        #[cfg(test)]
+        review::observe(self, review::Event::Release);
         Some(run)
     }
 
     pub fn peek_front_status(&self) -> Option<StrictRunStatus> {
+        #[cfg(test)]
+        if self.has_pending() && review::paused().is_some() {
+            return Some(StrictRunStatus::Waiting);
+        }
         self.runs.front().map(classify_pending_run)
     }
 }
@@ -363,7 +384,7 @@ mod tests {
 
     #[test]
     fn fifo_queue_respects_depth_and_byte_caps() {
-        std::env::set_var("VOLTS_STRICT_RECEIPT_PIPELINE_DEPTH", "2");
+        crate::wal_lane::TEST_STRICT_DEPTH.set(Some(2));
         let mut q = StrictReceiptQueue::new();
         let dir = tempfile::tempdir().unwrap();
         let (_eng, lane) = lane_engine(dir.path());
@@ -388,6 +409,6 @@ mod tests {
         assert_eq!(q.pop_front().unwrap().results[0].0, "a");
         q.park(mk("c"));
         assert!(!q.is_empty());
-        std::env::remove_var("VOLTS_STRICT_RECEIPT_PIPELINE_DEPTH");
+        crate::wal_lane::TEST_STRICT_DEPTH.set(None);
     }
 }
