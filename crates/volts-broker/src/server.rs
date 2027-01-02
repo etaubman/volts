@@ -2151,6 +2151,8 @@ enum Flow {
 pub(crate) mod dx;
 #[cfg(feature = "native-codecs")]
 mod native;
+#[cfg(test)]
+mod track_a_tests;
 
 /// One owner of the WebSocket and of all subscription IDs on that socket.
 ///
@@ -3630,9 +3632,11 @@ impl Session {
             self.queue_independent_publish(topic, job).await;
             return;
         }
-        if self.publish_stage.independent {
+        if self.publish_stage.sink.live() > 0 && self.run.is_empty() {
             self.flush_independent_publishes().await;
-            self.publish_stage.independent = false;
+            if self.broken {
+                return;
+            }
         }
         if self.run_topic.as_deref() != Some(topic.as_ref()) {
             self.flush_publish_barrier().await;
@@ -3667,6 +3671,12 @@ impl Session {
         self.state.desk_performance.multi_topic_publish
             && self.dx.desk.multi_topic
             && self.dx.desk.independent_request
+            && self.state.cluster.is_none()
+            && self.state.replication.sync_ack().is_none()
+            && !self.state.replication.is_replica()
+            && self.viewport_subs.is_empty()
+            && self.preparing_sids.is_empty()
+            && self.dx.live.handles.is_empty()
             && self.my_sids.is_empty()
             && !self.strict_receipt
             && job.receipt_floor.is_none()
@@ -3675,58 +3685,42 @@ impl Session {
     }
 
     async fn queue_independent_publish(&mut self, topic: Arc<str>, job: PublishJob) {
+        // A preceding serial run never inherits a later declaration of independence.
         if !self.run.is_empty() {
-            self.migrate_serial_run_into_gather();
+            self.flush_publishes().await;
+        }
+        if self.publish_stage.sink.is_full()
+            || self.publish_stage.gather.buckets.len() >= crate::publish_stage::MAX_TOPIC_BUCKETS
+        {
+            self.flush_independent_publishes().await;
+        }
+        if self.broken {
+            return;
         }
         let expected = job.expected;
         let queued = prepare_publish_job(job);
-        self.publish_stage
-            .record_prepared(crate::publish_stage::PrepareSpec {
-                rid: queued.rid.clone(),
-                topic: topic.clone(),
-                bytes: queued.bytes,
-                receipt_floor: queued.receipt_floor,
-                producer: queued.producer.clone(),
-                expected,
-                trace_ord: self.trace_publish_ord.wrapping_sub(1),
-            });
-        let ordinal = *self
-            .publish_stage
-            .run_ordinals
-            .last()
-            .expect("prepared ordinal");
-        if !self
-            .publish_stage
-            .gather
-            .stage(topic.clone(), ordinal, queued.bytes)
-        {
-            self.flush_independent_publishes().await;
-            let _ = self
-                .publish_stage
-                .gather
-                .stage(topic, ordinal, queued.bytes);
+        let stage = &mut self.publish_stage;
+        if stage.sink.live() == 0 {
+            stage.revision = self.state.auth.revision();
         }
-        self.publish_stage.independent = true;
-        self.publish_stage.gather.active = true;
-        self.publish_stage.hold_write(queued);
-        self.dx.desk.independent_request = false;
-    }
-
-    fn migrate_serial_run_into_gather(&mut self) {
-        let Some(topic) = self.run_topic.take() else {
+        let Some(ordinal) = stage.sink.prepare(crate::publish_stage::PrepareSpec {
+            rid: queued.rid.clone(),
+            topic: topic.clone(),
+            bytes: queued.bytes,
+            receipt_floor: queued.receipt_floor,
+            producer: queued.producer.clone(),
+            expected,
+            trace_ord: self.trace_publish_ord.wrapping_sub(1),
+        }) else {
+            self.broken = true;
             return;
         };
-        let jobs = std::mem::take(&mut self.run);
-        let ordinals = std::mem::take(&mut self.publish_stage.run_ordinals);
-        for (job, ordinal) in jobs.into_iter().flatten().zip(ordinals) {
-            let _ = self
-                .publish_stage
-                .gather
-                .stage(topic.clone(), ordinal, job.bytes);
-            self.publish_stage.held_writes.push((ordinal, job));
+        if !stage.sink.admit(ordinal) || !stage.gather.stage(topic, ordinal, queued.bytes) {
+            stage.mark_unknown();
+            self.broken = true;
+            return;
         }
-        self.publish_stage.gather.active = true;
-        self.publish_stage.independent = true;
+        stage.hold_write(ordinal, queued);
     }
 
     async fn flush_publish_barrier(&mut self) {
@@ -3737,55 +3731,163 @@ impl Session {
         self.drain_all_strict_pending().await;
     }
 
-    async fn flush_independent_publishes(&mut self) {
-        if !self.run.is_empty() && self.publish_stage.gather.active {
-            self.migrate_serial_run_into_gather();
+    // Route lookup is part of the owned assignment. A cold open on A cannot
+    // prevent a ready B from acquiring its byte and queue permits.
+    fn dispatch_independent(&mut self) {
+        let stage = &mut self.publish_stage;
+        if !stage.gather.is_empty() {
+            let (runs, counts) = stage.gather.take_ready_runs();
+            #[cfg(test)]
+            let (runs, counts) = track_a_tests::grouping(runs, counts);
+            self.state.publish_gather.record(&counts);
+            stage.ready.extend(runs);
         }
-        if self.publish_stage.gather.is_empty() {
-            return;
-        }
-        let (runs, counts) = self.publish_stage.gather.take_ready_runs();
-        self.state.publish_gather.record(&counts);
-        self.publish_stage.hold_replies = true;
-        for (topic, ordinals) in runs {
-            self.run_topic = Some(topic);
-            self.run = self.publish_stage.take_held_run(&ordinals);
-            self.publish_stage.run_ordinals = ordinals;
-            self.flush_publishes().await;
-            if self.broken {
-                self.publish_stage.mark_unknown();
+        #[cfg(not(test))]
+        let width = crate::publish_stage::MAX_DISPATCH_LANES;
+        #[cfg(test)]
+        let width = track_a_tests::WIDTH.get();
+        while stage.active.len() < width {
+            let Some(index) = stage
+                .ready
+                .iter()
+                .position(|(t, _)| !stage.active.contains(t))
+            else {
+                break;
+            };
+            let (topic, ordinals) = stage.ready.remove(index).unwrap();
+            let jobs = stage.take_held_run(&ordinals);
+            if jobs.iter().any(Option::is_none) || !ordinals.iter().all(|&o| stage.sink.hand_off(o))
+            {
+                stage.mark_unknown();
+                self.broken = true;
                 return;
             }
+            stage.active.insert(topic.clone());
+            let topics = self.state.topics.clone();
+            let lanes = self.state.commit_lanes.clone();
+            let trace = self.state.stage_trace.clone();
+            let auth = self.state.auth.clone();
+            let revision = stage.revision;
+            stage.flights.push(
+                async move {
+                    let work = async {
+                        let engine = match topics.engine_for(Some(&topic)).await {
+                            Ok(engine) => engine,
+                            Err(e) => {
+                                return Ok(jobs
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|j| (j.rid, Err(e.clone())))
+                                    .collect())
+                            }
+                        };
+                        if auth.revision() != revision {
+                            return Err(OutcomeUnknown);
+                        }
+                        let tokens: Vec<_> = if trace.enabled() {
+                            jobs.iter()
+                                .flatten()
+                                .map(|j| {
+                                    if let Some(token) = j.trace_token {
+                                        crate::stage_trace::mark_lane_enqueued(&trace, token);
+                                    }
+                                    j.trace_token
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let lane = lanes.lane(&topic);
+                        let reply = lane.commit_reusing(&engine, jobs, Vec::new()).await?;
+                        for (token, (_, result)) in tokens.into_iter().zip(&reply.results) {
+                            if let (Some(token), Ok(ack)) = (token, result) {
+                                if let Some(offset) = ack.applied_offset() {
+                                    crate::stage_trace::finish_publish_commit(
+                                        &trace, token, &topic, offset,
+                                    );
+                                }
+                            }
+                        }
+                        Ok(reply.results)
+                    };
+                    let result = tokio::time::timeout(Duration::from_secs(30), work)
+                        .await
+                        .unwrap_or(Err(OutcomeUnknown));
+                    (topic, ordinals, result)
+                }
+                .boxed(),
+            );
         }
-        self.publish_stage.hold_replies = false;
-        let ready = self.publish_stage.sink.take_ready_prefix();
-        let mut transmitted = 0u64;
-        let mut rejected = 0u64;
-        let timeouts = HashMap::new();
-        for (rid, result) in ready {
-            self.feed_committed_result(
-                &rid,
-                result,
-                None,
-                &timeouts,
-                &mut transmitted,
-                &mut rejected,
-            )
-            .await;
+    }
+
+    async fn flush_independent_publishes(&mut self) {
+        if !self.publish_stage.gather.is_empty() || !self.publish_stage.active.is_empty() {
+            self.progress_independent(false).await;
         }
-        if transmitted > 0 {
-            self.state
-                .counters
-                .transmitted
-                .fetch_add(transmitted, Ordering::Relaxed);
+    }
+
+    // Only the inbound loop may accept another frame. Barriers always drain
+    // without reading ahead, including when the next frame itself is a BATCH.
+    async fn progress_independent(
+        &mut self,
+        read: bool,
+    ) -> Option<Option<Result<WsMessage, WsError>>> {
+        self.dispatch_independent();
+        while !self.broken && !self.publish_stage.active.is_empty() {
+            let can_read = read
+                && !self.publish_stage.sink.is_full()
+                && self.turn.ops < MAX_TURN_OPS
+                && self.turn.bytes < MAX_TURN_BYTES;
+            // Send an earned prefix before waiting for a slow owner. Coalesce
+            // completions that are already ready without a socket flush per lane.
+            let reply = if let Some(reply) = self.publish_stage.flights.next().now_or_never() {
+                reply
+            } else {
+                self.flush_ready_replies().await;
+                if self.broken {
+                    break;
+                }
+                tokio::select! {
+                biased;
+                _ = self.state.shutting_down.wait_for(|v| *v) => None,
+                reply = self.publish_stage.flights.next() => reply,
+                msg = self.ws.next(), if can_read => return Some(msg),
+                }
+            };
+            if !reply.is_some_and(|r| self.publish_stage.finish_lane(r)) {
+                self.publish_stage.mark_unknown();
+                self.broken = true;
+                break;
+            }
+            self.dispatch_independent();
+            let mut transmitted = 0;
+            let mut rejected = 0;
+            let timeouts = HashMap::new();
+            for (rid, result) in self.publish_stage.sink.take_ready_prefix() {
+                self.feed_committed_result(
+                    &rid,
+                    result,
+                    None,
+                    &timeouts,
+                    &mut transmitted,
+                    &mut rejected,
+                )
+                .await;
+            }
+            if transmitted > 0 {
+                self.state
+                    .counters
+                    .transmitted
+                    .fetch_add(transmitted, Ordering::Relaxed);
+            }
+            if rejected > 0 {
+                self.state
+                    .counters
+                    .rejected
+                    .fetch_add(rejected, Ordering::Relaxed);
+            }
         }
-        if rejected > 0 {
-            self.state
-                .counters
-                .rejected
-                .fetch_add(rejected, Ordering::Relaxed);
-        }
-        self.publish_stage.gather.active = false;
+        None
     }
 
     async fn drain_all_strict_pending(&mut self) {
@@ -4027,10 +4129,6 @@ impl Session {
                     self.broken = true;
                     return;
                 }
-                if self.publish_stage.hold_replies {
-                    self.run = cap_run_writes_buffer(jobs);
-                    return;
-                }
                 let _ = self.publish_stage.take_ready_prefix();
                 self.run = cap_run_writes_buffer(jobs);
                 return;
@@ -4078,11 +4176,6 @@ impl Session {
             self.run = Vec::new();
             self.run_results = results;
             self.broken = true;
-            return;
-        }
-        if self.publish_stage.hold_replies {
-            self.run = cap_run_writes_buffer(committed.writes);
-            self.run_results = results;
             return;
         }
         let ready = self.publish_stage.take_ready_prefix();
@@ -4547,6 +4640,7 @@ impl Session {
     }
 
     async fn handle_message(&mut self, frame: Option<Result<WsMessage, WsError>>) -> Flow {
+        self.dx.desk.independent_request = false;
         let Some(Ok(msg)) = frame else {
             self.flush_publish_barrier().await;
             return Flow::Close;
@@ -4714,6 +4808,9 @@ impl Session {
         let op = value.get("op").and_then(|v| v.as_str()).unwrap_or("");
         if op != "PUBLISH" {
             self.flush_publish_barrier().await;
+            if self.broken {
+                return Flow::Close;
+            }
         }
         if self.active {
             if let Some(cap) = dx::capability(op) {
@@ -5706,11 +5803,20 @@ impl Session {
     async fn inbound_turn(&mut self, msg: Option<Result<WsMessage, WsError>>) -> Flow {
         self.turn = Turn::start();
         let mut flow = self.handle_message(msg).await;
-        while flow == Flow::Continue && !self.turn.spent() {
-            match self.ws.next().now_or_never() {
-                Some(m) => flow = self.handle_message(m).await,
-                None => break,
+        while flow == Flow::Continue && !self.broken {
+            if !self.turn.spent() && !self.publish_stage.sink.is_full() {
+                if let Some(m) = self.ws.next().now_or_never() {
+                    flow = self.handle_message(m).await;
+                    continue;
+                }
             }
+            if self.publish_stage.gather.is_empty() && self.publish_stage.active.is_empty() {
+                break;
+            }
+            let Some(m) = self.progress_independent(true).await else {
+                break;
+            };
+            flow = self.handle_message(m).await;
         }
         // Merely reaching a read budget is not an ordering barrier. Leave
         // strict receipts in the bounded FIFO across publisher-only turns.

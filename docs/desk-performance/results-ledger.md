@@ -21,6 +21,10 @@ P00 baseline numbers were recorded before this ratification. They remain ground 
 
 P03 is a behavior-preserving publish refactor. It does not activate independent-topic publish and does not claim the Track A benefit or rate-gate thresholds. Those measurements wait until the mode is implemented. Owner i9-13900KF WSL2 paired runs remain BLOCKED on this guest.
 
+## P05
+
+P05 dispatches independent volatile lanes concurrently with a locked width of 8. See the P05 report for the paired measurement scope.
+
 ## P04
 
 P04 implements volatile independent-topic staging and advertises `dx_multi_topic_publish_v1` when the switch is on. Dispatch is still serial, so Track A benefit and rate-gate thresholds are not claimed here. Owner i9-13900KF WSL2 paired runs remain BLOCKED on this guest.
