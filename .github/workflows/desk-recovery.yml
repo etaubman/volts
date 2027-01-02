@@ -1,0 +1,54 @@
+name: Desk recovery
+on:
+  schedule:
+    - cron: '26 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/test_desk_recovery.py
+      - .github/workflows/desk-recovery.yml
+
+permissions:
+  contents: read
+concurrency:
+  group: desk-recovery-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      TOKIO_WORKER_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install websockets==16.0
+      - run: cargo build --locked -p volts-broker --bin volts-broker
+      - name: Q03-07 through Q03-10
+        env:
+          ROUNDS: ${{ github.event_name == 'pull_request' && '50' || '1' }}
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > desk.log
+          rustc -Vv >> desk.log
+          uname -a >> desk.log
+          sha256sum target/debug/volts-broker >> desk.log
+          for ((i=1; i<=ROUNDS; i++)); do
+            echo "round $i" | tee -a desk.log
+            python -B scripts/test_desk_recovery.py -v 2>&1 | tee -a desk.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desk-recovery
+          path: desk.log
+          if-no-files-found: error
