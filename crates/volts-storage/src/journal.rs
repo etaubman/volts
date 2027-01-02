@@ -318,6 +318,8 @@ impl SyncJob {
     /// `fsync` every file in order, stopping at the first failure.
     pub fn run(&self) -> std::io::Result<()> {
         for f in &self.files {
+            #[cfg(test)]
+            crate::faults::hit("wal.job")?;
             f.sync_data()?;
         }
         Ok(())
@@ -639,6 +641,9 @@ impl JournalWriter {
         if self.buffer.is_empty() {
             return Ok(());
         }
+        #[cfg(test)]
+        let result = crate::faults::write("wal.write", &mut self.file, &self.buffer);
+        #[cfg(not(test))]
         let result = self.file.write_all(&self.buffer);
         self.buffer.clear();
         if let Err(e) = result {
@@ -719,6 +724,9 @@ impl JournalWriter {
         self.buffer.extend_from_slice(&crc.to_le_bytes());
         let frame_len = (self.buffer.len() - start) as u64;
         self.buffered_offset = offset;
+        #[cfg(feature = "route-counters")]
+        crate::routes::DEFERRED_WAL
+            .record(self.deferred && self.buffer.len() < DEFERRED_WRITE_BYTES);
         if !self.deferred || self.buffer.len() >= DEFERRED_WRITE_BYTES {
             self.write_buffered()?;
         }
@@ -788,6 +796,8 @@ impl JournalWriter {
                 return Err(std::io::Error::other("injected fsync failure"));
             }
         }
+        #[cfg(test)]
+        crate::faults::hit("wal.sync")?;
         file.sync_all()
     }
 
