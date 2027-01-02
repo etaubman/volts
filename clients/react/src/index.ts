@@ -1,7 +1,19 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState,
   useSyncExternalStore, type ReactNode } from "react";
-import { Query, viewportController, type AggregateOptions, type Client, type ChangeImage, type Position, type QueryStore,
+import { type VoltsSession, type WireMessage, Query, viewportController, type AggregateOptions, type Client, type ChangeImage, type Position, type QueryStore,
   type QueryView, type Topic, type VisibleRange, type WriteOptions } from "@volts/client";
+
+/**
+ * Attach a frame observer to a caller-owned JSON session for the lifetime
+ * of the mounted component. Keep the callback short. Use a stable callback
+ * to avoid resubscribing on each render. Replies also reach the observer.
+ */
+export function useVoltsFrames(session: VoltsSession, observe: (frame: WireMessage) => void) {
+  useEffect(() => session.onData(observe), [session, observe]);
+  return useMemo(() => ({
+    send: (command: Record<string, unknown>) => session.send(command),
+  }), [session]);
+}
 
 interface Scope {
   client: Client;

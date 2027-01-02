@@ -86,17 +86,23 @@ public final class VoltsSession implements AutoCloseable {
     public static VoltsSession connect(URI uri, Duration timeout, String token,
             int prefetchMessages, int prefetchChars)
             throws IOException, InterruptedException, TimeoutException {
-        return open(uri,timeout,token,prefetchMessages,prefetchChars,false);
+        return open(uri,timeout,token,prefetchMessages,prefetchChars,false,false);
     }
 
     /** Negotiate data reads. Inspect the extension registry before sending a command. */
     public static VoltsSession connectDx(URI uri, Duration timeout, String token)
             throws IOException, InterruptedException, TimeoutException {
-        return open(uri,timeout,token,1,0,true);
+        return open(uri,timeout,token,1,0,true,false);
+    }
+
+    /** Require version 1 changefeeds, including on each fresh connection. */
+    public static VoltsSession connectStreams(URI uri, Duration timeout, String token)
+            throws IOException, InterruptedException, TimeoutException {
+        return open(uri, timeout, token, 1, 0, true, true);
     }
 
     private static VoltsSession open(URI uri, Duration timeout, String token,
-            int prefetchMessages, int prefetchChars, boolean dx)
+            int prefetchMessages, int prefetchChars, boolean dx, boolean streams)
             throws IOException, InterruptedException, TimeoutException {
         int window = prefetchMessages < 1 ? 1 : prefetchMessages;
         var listener = new WebSocketChannel(window, prefetchChars);
@@ -118,13 +124,38 @@ public final class VoltsSession implements AutoCloseable {
         var hello = command("HELLO", "client", "volts-java");
         hello.add("versions", JSON.toJsonTree(List.of(1)));
         if (dx) hello.add("capabilities", JSON.toJsonTree(List.of("dx_extensions_v1","dx_read_v1","dx_query_v1")));
+        if (streams) hello.getAsJsonArray("capabilities").add("dx_changefeed_v1");
         if (token != null) hello.addProperty("token", token);
         session.welcome = session.request(hello, "WELCOME");
         if (!new JsonPrimitive(1).equals(session.welcome.get("version"))) {
             session.close();
             throw new IOException("Expected Volts version 1");
         }
+        if (streams && !session.supports("dx_changefeed_v1")) {
+            session.close();
+            throw new IOException("UNSUPPORTED_CAPABILITY");
+        }
         return session;
+    }
+
+    /** Submit a command with a caller-owned rid. Drain all replies with receiveFrame. */
+    public void sendFrame(JsonObject frame) throws IOException, InterruptedException, TimeoutException {
+        ensureOpen();
+        var rid = frame.get("rid");
+        if (rid == null || !rid.isJsonPrimitive() || !rid.getAsJsonPrimitive().isString()
+                || rid.getAsString().isEmpty()) throw new IllegalArgumentException("Missing rid");
+        try {
+            channel.send(JSON.toJson(frame), System.nanoTime() + timeout.toNanos());
+        } catch (IOException | InterruptedException | TimeoutException error) {
+            close();
+            throw error;
+        }
+    }
+
+    /** Consume one delivery or reply. A refusal retains its BrokerException.frame and
+     * leaves later batch outcomes readable on a live socket. */
+    public JsonObject receiveFrame() throws IOException, InterruptedException, TimeoutException {
+        return receive(timeout, true);
     }
 
     /** Broker session metadata and negotiated limits. */
@@ -198,6 +229,11 @@ public final class VoltsSession implements AutoCloseable {
      * fails before consuming a queued frame.
      */
     public JsonObject receive(Duration wait) throws IOException, InterruptedException, TimeoutException {
+        return receive(wait, false);
+    }
+
+    private JsonObject receive(Duration wait, boolean keepRefusals)
+            throws IOException, InterruptedException, TimeoutException {
         ensureOpen();
         if (wait.isNegative() || wait.isZero()) throw new TimeoutException("Deadline elapsed");
         if (!pending.isEmpty()) {
@@ -208,6 +244,9 @@ public final class VoltsSession implements AutoCloseable {
         try {
             String text = channel.read(System.nanoTime() + wait.toNanos());
             return parse(text);
+        } catch (BrokerException error) {
+            if (!keepRefusals) close();
+            throw error;
         } catch (IOException | InterruptedException | TimeoutException error) {
             close();
             throw error;
