@@ -1976,7 +1976,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">ACK rust-… at 1 (APPLIED)
 UPSERT rust-… at 1 sensorId=&quot;rust-…&quot; site=&quot;hall-a&quot; status=&quot;ONLINE&quot; value=&quot;0&quot;</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/first_reading.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/first_reading.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Subscribe from the current head, then correlate a write with its live update.
+<div class="codebox"><div><span>examples/rust/first_reading.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/first_reading.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Subscribe from the current head, then correlate a write with its live update.
 
 use std::{env, error::Error, time::Duration};
 
@@ -2042,7 +2042,7 @@ async fn first_reading() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7230 at offset 1 (APPLIED)
 sensor-a-… revision 7235 at offset 2 (APPLIED)</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/publish.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/publish.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Replace a reading at a stable key and compare the two publish receipts.
+<div class="codebox"><div><span>examples/rust/publish.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/publish.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Replace a reading at a stable key and compare the two publish receipts.
 use std::{env, error::Error};
 
 use serde_json::json;
@@ -2080,7 +2080,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a sequence 1 reached offset 1
 sensor-b sequence 2 reached offset 2
 sensor-c sequence 3 reached offset 3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/pipeline.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/pipeline.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Submit a bounded group of writes and reconcile each result with its input.
+<div class="codebox"><div><span>examples/rust/pipeline.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/pipeline.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Submit a bounded group of writes and reconcile each result with its input.
 use std::{collections::BTreeMap, env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -2131,7 +2131,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Visible reading-…
 FILTER_EXIT reading-… remains on the topic</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/filter_exit.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/filter_exit.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Watch one online sensor enter a view, then leave when it goes offline.
+<div class="codebox"><div><span>examples/rust/filter_exit.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/filter_exit.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Watch one online sensor enter a view, then leave when it goes offline.
 use std::{env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -2185,7 +2185,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <ul class="example-notes"><li>Save the last processed offset as a bookmark after the first observed change.</li><li>Publish another change, then start a reader after that saved position.</li><li>Replay recovers the missed update without skipping the stored offset.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust replay</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Resumed after 1, recovered reading-… at 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/replay.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/replay.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Open a new session and recover a change published after a saved offset.
+<div class="codebox"><div><span>examples/rust/replay.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/replay.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Open a new session and recover a change published after a saved offset.
 use std::{env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -2240,7 +2240,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <ul class="example-notes"><li>Open a negotiated session that offers dx_query_v1.</li><li>Publish one ONLINE document on topic sensors.</li><li>Run the query plan and check that at least one row returns.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust query</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">rows 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/query.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/query.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Query sensors with a JSON plan on a negotiated Rust session.
+<div class="codebox"><div><span>examples/rust/query.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/query.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Query sensors with a JSON plan on a negotiated Rust session.
 
 use serde_json::json;
 use volts_client::failover::{FailoverClient, FailoverConfig};
@@ -2281,7 +2281,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot TS-… value 0
 Live TS-… value 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/readings.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/readings.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import assert from &quot;node:assert/strict&quot;;
+<div class="codebox"><div><span>examples/typescript/readings.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/readings.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
 import type { WireMessage } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2347,7 +2347,7 @@ try {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/publish.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/publish.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Replace a reading at a stable key and compare the two publish receipts.
+<div class="codebox"><div><span>examples/typescript/publish.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/publish.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Replace a reading at a stable key and compare the two publish receipts.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2382,7 +2382,7 @@ try {
 <ul class="example-notes"><li>Write three sensors, then subscribe with a ONLINE filter for that batch.</li><li>Collect every ROWS frame until SNAPSHOT_END before reading the view.</li><li>The snapshot contains only the two online sensors; the offline sensor stays out.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Online sensors: sensor-a sensor-d</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/snapshot.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/snapshot.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Select the two online sensors from a batch of three.
+<div class="codebox"><div><span>examples/typescript/snapshot.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/snapshot.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Select the two online sensors from a batch of three.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2428,7 +2428,7 @@ try {
 <ul class="example-notes"><li>Watch one online sensor, then publish the update that takes it out of the filter.</li><li>The same subscription delivers REMOVE with FILTER_EXIT for that key.</li><li>The record remains on the topic after it leaves the online view.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">TS-… left the online set FILTER_EXIT</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/filter_exit.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/filter_exit.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Observe an offline sensor leaving the online set.
+<div class="codebox"><div><span>examples/typescript/filter_exit.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/filter_exit.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Observe an offline sensor leaving the online set.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2478,7 +2478,7 @@ try {
 <ul class="example-notes"><li>Record the offset of the last applied change as a bookmark.</li><li>Publish a later change, then resume a reader after the saved offset.</li><li>Replay delivers the missed update and stops at the requested through position.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript replay</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Resumed after 1 recovered TS-… at 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/replay.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/replay.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Open a new session and recover a change published after a saved offset.
+<div class="codebox"><div><span>examples/typescript/replay.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/replay.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Open a new session and recover a change published after a saved offset.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2532,7 +2532,7 @@ try {
 <ul class="example-notes"><li>Open a negotiated session that offers dx_query_v1.</li><li>Publish one ONLINE document on topic sensors.</li><li>Run the query plan and check that at least one row returns.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript query</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">rows 1 cut 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/query.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/query.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Query sensors with the TypeScript fluent builder.
+<div class="codebox"><div><span>examples/typescript/query.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/query.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Query sensors with the TypeScript fluent builder.
 import assert from &quot;node:assert/strict&quot;;
 import { Client, eq } from &quot;../../clients/typescript/dist/index.js&quot;;
 
@@ -2559,7 +2559,7 @@ try {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot PY-… 0
 Live PY-… value 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/readings.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/readings.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe a seeded reading in a snapshot and its next update in the live feed.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/readings.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/readings.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe a seeded reading in a snapshot and its next update in the live feed.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2612,7 +2612,7 @@ if __name__ == &quot;__main__&quot;:
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/publish.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/publish.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Replace a reading at a stable key and compare the two publish receipts.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/publish.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/publish.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Replace a reading at a stable key and compare the two publish receipts.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2647,7 +2647,7 @@ if __name__ == &quot;__main__&quot;:
 <ul class="example-notes"><li>Seed three sensors, then request a snapshot filtered to ONLINE rows.</li><li>The helper returns the matching snapshot rows after the image completes.</li><li>Only the two online sensors appear; the offline sensor is excluded.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Online sensors: sensor-a sensor-d</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/snapshot.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/snapshot.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Select the two online sensors from a batch of three.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/snapshot.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/snapshot.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Select the two online sensors from a batch of three.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2686,7 +2686,7 @@ if __name__ == &quot;__main__&quot;:
 <ul class="example-notes"><li>Keep a filtered subscription open while the watched reading is updated.</li><li>The live stream reports that the key left the online set with FILTER_EXIT.</li><li>The offline sensor remains stored on the topic.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">PY-… left the online set FILTER_EXIT</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/filter_exit.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/filter_exit.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe an offline sensor leaving the online set.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/filter_exit.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/filter_exit.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe an offline sensor leaving the online set.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2731,7 +2731,7 @@ if __name__ == &quot;__main__&quot;:
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python unsubscribe</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel closed
 Audit received PY-… value 25</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/unsubscribe.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/unsubscribe.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Stop one subscription while another keeps receiving updates.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/unsubscribe.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/unsubscribe.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Stop one subscription while another keeps receiving updates.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2782,7 +2782,7 @@ if __name__ == &quot;__main__&quot;:
 <ul class="example-notes"><li>Open a negotiated session that offers dx_query_v1.</li><li>Publish one ONLINE document on topic sensors.</li><li>Run the query plan and check that at least one row returns.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python query</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">rows 1 cut 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/query.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/query.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Query sensors with a JSON plan on a negotiated Python session.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/query.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/query.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Query sensors with a JSON plan on a negotiated Python session.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2823,7 +2823,7 @@ if __name__ == &quot;__main__&quot;:
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot row
 Live C-… 2
 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/readings.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/readings.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/readings.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/readings.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2926,7 +2926,7 @@ int main(void) {
 <ul class="example-notes"><li>Publish one reading and wait for the ACK that echoes the request ID.</li><li>Check the receipt level is APPLIED and capture the committed offset.</li><li>The C API reports errors through volts_last_error when a call fails.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Config C-… applied at 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/publish.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/publish.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/publish.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/publish.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2990,7 +2990,7 @@ int main(void) {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;ROWS&quot;,…}
 {&quot;count&quot;:&quot;2&quot;,&quot;cut&quot;:{&quot;0&quot;:&quot;3&quot;},&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;SNAPSHOT_END&quot;,&quot;sid&quot;:&quot;site&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/snapshot.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/snapshot.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/snapshot.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/snapshot.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -3072,7 +3072,7 @@ int main(void) {
 <ul class="example-notes"><li>Subscribe to online sensors and update the watched key.</li><li>The next matching frame is REMOVE with reason FILTER_EXIT.</li><li>Copy the JSON payload before requesting the following frame.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;epoch&quot;:1,&quot;dseq&quot;:&quot;4&quot;,&quot;p&quot;:0,&quot;offset&quot;:&quot;2&quot;,&quot;key&quot;:&quot;C-…&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/filter-exit.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/filter-exit.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/filter-exit.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/filter-exit.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -3159,7 +3159,7 @@ int main(void) {
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REPLAY_BEGIN&quot;,…}
 {&quot;op&quot;:&quot;UPSERT&quot;,…,&quot;offset&quot;:&quot;2&quot;,…}
 {&quot;count&quot;:&quot;1&quot;,&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;REPLAY_END&quot;,&quot;sid&quot;:&quot;catchup&quot;,&quot;through&quot;:{&quot;0&quot;:&quot;2&quot;}}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/replay.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/replay.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/replay.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/replay.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -3247,7 +3247,7 @@ int main(void) {
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot row
 Live CPP-… 2
 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/readings.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/readings.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/readings.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/readings.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3319,7 +3319,7 @@ int main() try {
 <ul class="example-notes"><li>Publish one reading through the C++17 wrapper around the native session.</li><li>Confirm the ACK request ID, APPLIED level and committed offset.</li><li>Owning frame strings remain valid after the next read.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Config CPP-… applied at 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/publish.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/publish.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/publish.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/publish.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3362,7 +3362,7 @@ int main() try {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;ROWS&quot;,…}
 {&quot;count&quot;:&quot;2&quot;,&quot;cut&quot;:{&quot;0&quot;:&quot;3&quot;},&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;SNAPSHOT_END&quot;,&quot;sid&quot;:&quot;site&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/snapshot.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/snapshot.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/snapshot.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/snapshot.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3423,7 +3423,7 @@ int main() try {
 <ul class="example-notes"><li>Watch an online sensor, then publish the update that breaks the filter.</li><li>The wrapper surfaces REMOVE with FILTER_EXIT for that key.</li><li>The offline record stays on the topic after it leaves the view.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;epoch&quot;:1,&quot;dseq&quot;:&quot;4&quot;,&quot;p&quot;:0,&quot;offset&quot;:&quot;2&quot;,&quot;key&quot;:&quot;CPP-…&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/filter-exit.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/filter-exit.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/filter-exit.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/filter-exit.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3489,7 +3489,7 @@ int main() try {
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REPLAY_BEGIN&quot;,…}
 {&quot;op&quot;:&quot;UPSERT&quot;,…,&quot;offset&quot;:&quot;2&quot;,…}
 {&quot;count&quot;:&quot;1&quot;,&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;REPLAY_END&quot;,&quot;sid&quot;:&quot;catchup&quot;,&quot;through&quot;:{&quot;0&quot;:&quot;2&quot;}}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/replay.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/replay.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/replay.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/replay.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3555,7 +3555,7 @@ int main() try {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot JAVA-… online
 Live JAVA-… value 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/FirstReading.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/FirstReading.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/FirstReading.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/FirstReading.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3625,7 +3625,7 @@ public final class FirstReading {
 <ul class="example-notes"><li>Publish two revisions for the same key on one Java session.</li><li>Each receipt reports the committed ACK offset.</li><li>The later offset is the current revision for that key.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7120 -&gt; 7125, ACK offsets 1 -&gt; 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/PublishReading.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/PublishReading.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/PublishReading.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/PublishReading.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3657,7 +3657,7 @@ public final class PublishReading {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Online sensor …-1
 Online sensor …-3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/SelectReadings.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/SelectReadings.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/SelectReadings.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/SelectReadings.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.Map;
@@ -3706,7 +3706,7 @@ public final class SelectReadings {
 <ul class="example-notes"><li>Subscribe to online sensors and update the watched key.</li><li>The session reports that the key was removed from the online view.</li><li>The offline sensor remains on the topic after FILTER_EXIT.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">JAVA-… went offline, removed from the online sensors view</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/FilterExit.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/FilterExit.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/FilterExit.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/FilterExit.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3751,7 +3751,7 @@ public final class FilterExit {
 <ul class="example-notes"><li>Open a panel subscription and an audit subscription on one session.</li><li>Unsubscribe the panel, then publish another change.</li><li>The audit subscription still receives the update.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java unsubscribe</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel stopped, audit received JAVA-…</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/Unsubscribe.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/Unsubscribe.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/Unsubscribe.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/Unsubscribe.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3796,7 +3796,7 @@ public final class Unsubscribe {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot CS-… online
 Live CS-… value 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/Program.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/Program.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/Program.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/Program.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 static object Reading(string value) =&gt; new { sensor = &quot;sensor-a&quot;, site = &quot;hall-a&quot;, status = &quot;ONLINE&quot;, value };
 
@@ -3853,7 +3853,7 @@ await session.UnsubscribeAsync(sid, subscription.GetProperty(&quot;epoch&quot;).
 <ul class="example-notes"><li>Publish two revisions for one key with the same cancellation token.</li><li>Each PublishAsync result carries the committed ACK offset.</li><li>Compare the two offsets to see which write landed later.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7120 -&gt; 7125, ACK offsets 1 -&gt; 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/PublishReading.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/PublishReading.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/PublishReading.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/PublishReading.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3877,7 +3877,7 @@ Console.WriteLine($&quot;{key} revision 7120 -&gt; 7125, ACK offsets {before} -&
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Online sensor …-1
 Online sensor …-3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/SelectReadings.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/SelectReadings.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/SelectReadings.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/SelectReadings.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3919,7 +3919,7 @@ if (expected.Count != 0) throw new InvalidDataException($&quot;Missing sensors {
 <ul class="example-notes"><li>Watch an online sensor and publish the update that leaves the filter.</li><li>The live stream reports that the key left the online sensors view.</li><li>The offline record remains on the topic.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">CS-… went offline, removed from the online sensors view</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/FilterExit.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/FilterExit.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/FilterExit.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/FilterExit.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3958,7 +3958,7 @@ while (true)
 <ul class="example-notes"><li>Subscribe twice, then stop the panel subscription.</li><li>Publish another change after the panel is closed.</li><li>The audit subscription still receives the update.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp unsubscribe</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel stopped, audit received CS-…</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/Unsubscribe.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/Unsubscribe.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/Unsubscribe.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/Unsubscribe.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3996,7 +3996,7 @@ while (true)
 Live JS-… value 54000 ACK 2
 Left the online set FILTER_EXIT
 Unsubscribed. The offline sensor remains on the topic.</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/javascript/first-reading.mjs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/javascript/first-reading.mjs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Node.js 24+ with no packages. Use a disposable development broker.
+<div class="codebox"><div><span>examples/javascript/first-reading.mjs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/javascript/first-reading.mjs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Node.js 24+ with no packages. Use a disposable development broker.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { on, once } from &quot;node:events&quot;;
@@ -6503,7 +6503,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <div class="pager"><a href="#screens"><small>← Previous</small>Console screenshots</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#performance/scaling">Subscriber scaling</a><a href="#performance/scorecard">WSL2 scorecard · 30 Dec 2026</a><a href="#performance/performance-paired">v0.1.4 paired comparison · 31 Dec 2026</a><a href="#performance/performance-inflight-archive">Archived publisher window sweep (23 Dec 2026)</a><a href="#performance/performance-window">How the in-flight limit changed delivery</a><a href="#performance/performance-wait">When to send the next request</a><a href="#performance/performance-method">What the test measured</a><a href="#performance/performance-catalogue">Benchmark catalog</a><a href="#performance/performance-verify">Check the results</a><hr/><a href="#architecture">System map →</a></aside></section>
 <section class="page articlepage" data-key="changelog" hidden="" id="page-changelog"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operations</div><h1 tabindex="-1">Changelog</h1><div class="prose"><p class="lead">Release notes for Volts, starting with v0.1.4.</p>
 <h2 id="changelog-v0-3-0-volts-v0-3-0">Volts v0.3.0<a class="anchor" href="#changelog/changelog-v0-3-0-volts-v0-3-0">#</a></h2>
-<p>This note covers the changes on <code>main</code> since <a href="https://github.com/etaubman/volts/releases/tag/v0.2.0">v0.2.0</a>, through <code>276b749</code>, plus these release notes. The default JSON wire protocol is unchanged; the native SBE and Protobuf codecs added in <a href="https://github.com/etaubman/volts/pull/552">#552</a> are opt-in and off by default. It changes no default.</p>
+<p>This note covers the changes on <code>main</code> since <a href="https://github.com/etaubman/volts/releases/tag/v0.2.0">v0.2.0</a>, through <code>1af1c76</code>, plus these release notes. The default JSON wire protocol is unchanged; the native SBE and Protobuf codecs added in <a href="https://github.com/etaubman/volts/pull/552">#552</a> are opt-in and off by default. It changes no default.</p>
 <p>Package versions in this checkout stay <code>0.0.0-f1</code> / <code>0.0.0.dev1</code>, matching v0.1.0 through v0.2.0. The public version is the Git tag.</p>
 <h3 id="changelog-v0-3-0-experimental-native-broker-codecs">Experimental native broker codecs<a class="anchor" href="#changelog/changelog-v0-3-0-experimental-native-broker-codecs">#</a></h3>
 <p><a href="https://github.com/etaubman/volts/blob/main/docs/native-codecs.md">Fixed SBE and Protobuf messages</a> can share an operator-declared topic with JSON clients. Both codecs start disabled. A journaled pilot requires a <a href="https://github.com/etaubman/volts/blob/main/docs/native-storage.md">new native root and a compatible reader</a>. Retain that reader when withdrawing write access. The <a href="https://github.com/etaubman/volts/blob/main/docs/native-qualification.md">qualification record</a> lists open hardware, endurance and desk checks. No production or throughput claim accompanies this pilot.</p>
@@ -6512,8 +6512,8 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <li><strong>Opt-in SBE and Protobuf codecs (<a href="https://github.com/etaubman/volts/pull/552">#552</a>).</strong> The standalone broker can accept fixed SBE or Protobuf business records on an operator-declared topic and deliver the same representation to a compatible subscriber. A JSON client on the same topic sees the same keys, versions and offsets. JSON remains the default, and the codecs stay disabled unless the broker is built with the <code>native-codecs</code> feature and started with the codec flags.</li>
 <li><strong>Console filtering and inspection (<a href="https://github.com/etaubman/volts/pull/556">#556</a>, <a href="https://github.com/etaubman/volts/pull/557">#557</a>, and <a href="https://github.com/etaubman/volts/pull/558">#558</a> through <a href="https://github.com/etaubman/volts/pull/567">#567</a>).</strong> The console keeps the working view when a subscription is replaced or refused, lets you preview a live filter before applying it, pins a row to compare two observed versions, and adds recipe checks, topic streaming to shell tools, starter project exports, schema review and declared-schema inspection.</li>
 <li><strong>SDK streaming sessions and shared conformance checks (<a href="https://github.com/etaubman/volts/pull/583">#583</a>, <a href="https://github.com/etaubman/volts/pull/584">#584</a>, <a href="https://github.com/etaubman/volts/pull/586">#586</a>, <a href="https://github.com/etaubman/volts/pull/588">#588</a>, <a href="https://github.com/etaubman/volts/pull/590">#590</a>, <a href="https://github.com/etaubman/volts/pull/592">#592</a>, <a href="https://github.com/etaubman/volts/pull/593">#593</a>, <a href="https://github.com/etaubman/volts/pull/595">#595</a>, <a href="https://github.com/etaubman/volts/pull/598">#598</a>).</strong> Python, Java, .NET, Go, C, C++ and React gain streaming session entry points for ordered JSON commands and deliveries. One suite runs the same live JSON scenarios against all eight SDKs, and a packaging check compares local package builds.</li>
-<li><strong>Durability and storage qualification (<a href="https://github.com/etaubman/volts/pull/577">#577</a>, <a href="https://github.com/etaubman/volts/pull/591">#591</a>, <a href="https://github.com/etaubman/volts/pull/596">#596</a>).</strong> A fix stops a partition retry that was evicted from the producer ledger from being applied again. A frozen baseline and compile-time route counters support durability qualification, and a new recovery drill rehearses offline restore to the recorded cut before a bad batch. No recovery guarantee is claimed by the instrumentation or drill.</li>
-<li><strong>CI and test reliability.</strong> Ten changes fix intermittent test failures, isolate CI jobs from shared caches and loopback ports, move two jobs to GitHub-hosted runners, and add a nightly flake-rate measurement. No test threshold was relaxed.</li>
+<li><strong>Durability and storage qualification (<a href="https://github.com/etaubman/volts/pull/577">#577</a>, <a href="https://github.com/etaubman/volts/pull/579">#579</a>, <a href="https://github.com/etaubman/volts/pull/591">#591</a>, <a href="https://github.com/etaubman/volts/pull/596">#596</a>, <a href="https://github.com/etaubman/volts/pull/621">#621</a>).</strong> Fixes stop evicted or duplicate partition retries from acknowledging unsynced journal records or bypassing a failed sync. A frozen baseline and compile-time route counters support durability qualification, and a recovery drill rehearses offline restore to the recorded cut before a bad batch. Journal fault injection is per writer and per thread so unrelated recovery tests do not share failure state. No recovery guarantee is claimed by the instrumentation or drill.</li>
+<li><strong>CI and test reliability.</strong> Changes fix intermittent test failures, isolate CI jobs from shared caches and loopback ports, move two jobs to GitHub-hosted runners, add a nightly flake-rate measurement, and add Q03 desk live-freshness PR controls (<a href="https://github.com/etaubman/volts/pull/604">#604</a>). No test threshold was relaxed.</li>
 </ul>
 <h3 id="changelog-v0-3-0-console">Console<a class="anchor" href="#changelog/changelog-v0-3-0-console">#</a></h3>
 <ul>
@@ -6546,6 +6546,8 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <h3 id="changelog-v0-3-0-durability-and-storage-qualification">Durability and storage qualification<a class="anchor" href="#changelog/changelog-v0-3-0-durability-and-storage-qualification">#</a></h3>
 <ul>
 <li><strong>Evicted partition retries (<a href="https://github.com/etaubman/volts/pull/596">#596</a>).</strong> The producer ledger saved each lane's high-water mark under a sequence-zero key but looked it up with the request sequence. After an outcome was evicted, a repeated operation could be admitted again. The lookup now checks retained outcomes first, then the lane watermark. Internal snapshot writers that resume past an installed cut are preserved, and gaps are rejected for established client producer sessions. This fix does not establish deduplication across restarts.</li>
+<li><strong>Duplicate durable receipts and unsynced WAL (<a href="https://github.com/etaubman/volts/pull/579">#579</a>).</strong> A duplicate producer retry that matches an earlier offset now flushes the journal when <code>synced_through</code> is still behind that offset, so the Durable receipt does not overtake an outstanding background sync job. A failed sync cannot be bypassed by submitting the same operation again while the job is in flight.</li>
+<li><strong>Journal fault injection isolation (<a href="https://github.com/etaubman/volts/pull/621">#621</a>).</strong> Replaces process-wide journal test hooks with per-writer prepare delay and the shared <code>wal.sync</code> / <code>wal.clone</code> fault sites, so injected failures stay on the arming thread and do not leak into unrelated recovery tests.</li>
 <li><strong>Baseline and instrumentation (<a href="https://github.com/etaubman/volts/pull/577">#577</a>).</strong> Freezes <code>main</code> at <code>cb604be</code> (after #552) as the baseline and adds compile-time route counters, behind the <code>route-counters</code> feature, for owner batching, direct delivery selection, WAL buffering and replay. Storage tests gain fault plans for disk-full, I/O errors, torn prefixes, delayed I/O, sync errors and abrupt child exit. The pull request claims no recovery guarantee or production fix. The recorded same-binary repeatability checks did not pass; see the baseline record committed in #577.</li>
 <li><strong>Offline restore drill (<a href="https://github.com/etaubman/volts/pull/591">#591</a>).</strong> Adds a recovery drill test and operator notes that rehearse a verified offline restore to the recorded cut before a bad batch. See <a href="https://github.com/etaubman/volts/blob/main/docs/recovery-drill.md">recovery drill</a>.</li>
 </ul>
@@ -6561,6 +6563,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <li><strong>Native trace heartbeat (<a href="https://github.com/etaubman/volts/pull/615">#615</a>).</strong> The native codec trace test skips an interleaved text heartbeat instead of decoding it as a binary row. Other unexpected control frames still fail.</li>
 <li><strong>WASM guest timeout (<a href="https://github.com/etaubman/volts/pull/578">#578</a>).</strong> The sandbox timeout test compiles the loop module before it starts timing, so cold compilation is not counted against the guest deadline. The deadline and assertions are unchanged.</li>
 <li><strong>Bootstrap sampling (<a href="https://github.com/etaubman/volts/pull/576">#576</a>).</strong> Fixes the bootstrap resampling used by the same-binary bootstrap self-check, which sampled the adjacent ratios from one bit of the generator, and runs <code>verify-r5</code> on a hosted VM isolated from other builds. Thresholds are unchanged.</li>
+<li><strong>Q03 desk live-freshness controls (<a href="https://github.com/etaubman/volts/pull/604">#604</a>).</strong> Adds <code>scripts/desk_live_freshness.py</code> and <code>scripts/test_desk_live_freshness.py</code> to score monotonic millisecond traces: scheduled samples count user fills and independent sockets, with PR-local controls before live authenticated broker sessions. Wired into <code>scripts/test-dx-sdks.sh</code>. No throughput claim.</li>
 </ul>
 <h3 id="changelog-v0-3-0-connect">Connect<a class="anchor" href="#changelog/changelog-v0-3-0-connect">#</a></h3>
 <ul>

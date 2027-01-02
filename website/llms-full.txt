@@ -17216,7 +17216,7 @@ Release notes for Volts, starting with v0.1.4.
 
 ## Volts v0.3.0[#](https://volts.ethantaubman.com/#changelog/changelog-v0-3-0-volts-v0-3-0)
 
-This note covers the changes on `main` since [v0.2.0](https://github.com/etaubman/volts/releases/tag/v0.2.0), through `276b749`, plus these release notes. The default JSON wire protocol is unchanged; the native SBE and Protobuf codecs added in [#552](https://github.com/etaubman/volts/pull/552) are opt-in and off by default. It changes no default.
+This note covers the changes on `main` since [v0.2.0](https://github.com/etaubman/volts/releases/tag/v0.2.0), through `1af1c76`, plus these release notes. The default JSON wire protocol is unchanged; the native SBE and Protobuf codecs added in [#552](https://github.com/etaubman/volts/pull/552) are opt-in and off by default. It changes no default.
 
 Package versions in this checkout stay `0.0.0-f1` / `0.0.0.dev1`, matching v0.1.0 through v0.2.0. The public version is the Git tag.
 
@@ -17232,9 +17232,9 @@ Package versions in this checkout stay `0.0.0-f1` / `0.0.0.dev1`, matching v0.1.
 
 - **SDK streaming sessions and shared conformance checks ([#583](https://github.com/etaubman/volts/pull/583), [#584](https://github.com/etaubman/volts/pull/584), [#586](https://github.com/etaubman/volts/pull/586), [#588](https://github.com/etaubman/volts/pull/588), [#590](https://github.com/etaubman/volts/pull/590), [#592](https://github.com/etaubman/volts/pull/592), [#593](https://github.com/etaubman/volts/pull/593), [#595](https://github.com/etaubman/volts/pull/595), [#598](https://github.com/etaubman/volts/pull/598)).** Python, Java, .NET, Go, C, C++ and React gain streaming session entry points for ordered JSON commands and deliveries. One suite runs the same live JSON scenarios against all eight SDKs, and a packaging check compares local package builds.
 
-- **Durability and storage qualification ([#577](https://github.com/etaubman/volts/pull/577), [#591](https://github.com/etaubman/volts/pull/591), [#596](https://github.com/etaubman/volts/pull/596)).** A fix stops a partition retry that was evicted from the producer ledger from being applied again. A frozen baseline and compile-time route counters support durability qualification, and a new recovery drill rehearses offline restore to the recorded cut before a bad batch. No recovery guarantee is claimed by the instrumentation or drill.
+- **Durability and storage qualification ([#577](https://github.com/etaubman/volts/pull/577), [#579](https://github.com/etaubman/volts/pull/579), [#591](https://github.com/etaubman/volts/pull/591), [#596](https://github.com/etaubman/volts/pull/596), [#621](https://github.com/etaubman/volts/pull/621)).** Fixes stop evicted or duplicate partition retries from acknowledging unsynced journal records or bypassing a failed sync. A frozen baseline and compile-time route counters support durability qualification, and a recovery drill rehearses offline restore to the recorded cut before a bad batch. Journal fault injection is per writer and per thread so unrelated recovery tests do not share failure state. No recovery guarantee is claimed by the instrumentation or drill.
 
-- **CI and test reliability.** Ten changes fix intermittent test failures, isolate CI jobs from shared caches and loopback ports, move two jobs to GitHub-hosted runners, and add a nightly flake-rate measurement. No test threshold was relaxed.
+- **CI and test reliability.** Changes fix intermittent test failures, isolate CI jobs from shared caches and loopback ports, move two jobs to GitHub-hosted runners, add a nightly flake-rate measurement, and add Q03 desk live-freshness PR controls ([#604](https://github.com/etaubman/volts/pull/604)). No test threshold was relaxed.
 
 ### Console[#](https://volts.ethantaubman.com/#changelog/changelog-v0-3-0-console)
 
@@ -17288,6 +17288,10 @@ Each SDK pull request reports that its SDK passes all 11 rows of the shared conf
 
 - **Evicted partition retries ([#596](https://github.com/etaubman/volts/pull/596)).** The producer ledger saved each lane's high-water mark under a sequence-zero key but looked it up with the request sequence. After an outcome was evicted, a repeated operation could be admitted again. The lookup now checks retained outcomes first, then the lane watermark. Internal snapshot writers that resume past an installed cut are preserved, and gaps are rejected for established client producer sessions. This fix does not establish deduplication across restarts.
 
+- **Duplicate durable receipts and unsynced WAL ([#579](https://github.com/etaubman/volts/pull/579)).** A duplicate producer retry that matches an earlier offset now flushes the journal when `synced_through` is still behind that offset, so the Durable receipt does not overtake an outstanding background sync job. A failed sync cannot be bypassed by submitting the same operation again while the job is in flight.
+
+- **Journal fault injection isolation ([#621](https://github.com/etaubman/volts/pull/621)).** Replaces process-wide journal test hooks with per-writer prepare delay and the shared `wal.sync` / `wal.clone` fault sites, so injected failures stay on the arming thread and do not leak into unrelated recovery tests.
+
 - **Baseline and instrumentation ([#577](https://github.com/etaubman/volts/pull/577)).** Freezes `main` at `cb604be` (after #552) as the baseline and adds compile-time route counters, behind the `route-counters` feature, for owner batching, direct delivery selection, WAL buffering and replay. Storage tests gain fault plans for disk-full, I/O errors, torn prefixes, delayed I/O, sync errors and abrupt child exit. The pull request claims no recovery guarantee or production fix. The recorded same-binary repeatability checks did not pass; see the baseline record committed in #577.
 
 - **Offline restore drill ([#591](https://github.com/etaubman/volts/pull/591)).** Adds a recovery drill test and operator notes that rehearse a verified offline restore to the recorded cut before a bad batch. See [recovery drill](https://github.com/etaubman/volts/blob/main/docs/recovery-drill.md).
@@ -17313,6 +17317,8 @@ Each SDK pull request reports that its SDK passes all 11 rows of the shared conf
 - **WASM guest timeout ([#578](https://github.com/etaubman/volts/pull/578)).** The sandbox timeout test compiles the loop module before it starts timing, so cold compilation is not counted against the guest deadline. The deadline and assertions are unchanged.
 
 - **Bootstrap sampling ([#576](https://github.com/etaubman/volts/pull/576)).** Fixes the bootstrap resampling used by the same-binary bootstrap self-check, which sampled the adjacent ratios from one bit of the generator, and runs `verify-r5` on a hosted VM isolated from other builds. Thresholds are unchanged.
+
+- **Q03 desk live-freshness controls ([#604](https://github.com/etaubman/volts/pull/604)).** Adds `scripts/desk_live_freshness.py` and `scripts/test_desk_live_freshness.py` to score monotonic millisecond traces: scheduled samples count user fills and independent sockets, with PR-local controls before live authenticated broker sessions. Wired into `scripts/test-dx-sdks.sh`. No throughput claim.
 
 ### Connect[#](https://volts.ethantaubman.com/#changelog/changelog-v0-3-0-connect)
 
@@ -18891,7 +18897,7 @@ ACK rust-… at 1 (APPLIED)
 UPSERT rust-… at 1 sensorId="rust-…" site="hall-a" status="ONLINE" value="0"
 ~~~
 
-[`examples/rust/first_reading.rs`](https://volts.ethantaubman.com/#examples/rust-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/first_reading.rs)
+[`examples/rust/first_reading.rs`](https://volts.ethantaubman.com/#examples/rust-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/first_reading.rs)
 
 ~~~rust
 //! Subscribe from the current head, then correlate a write with its live update.
@@ -18972,7 +18978,7 @@ sensor-a-… revision 7230 at offset 1 (APPLIED)
 sensor-a-… revision 7235 at offset 2 (APPLIED)
 ~~~
 
-[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/publish.rs)
+[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/publish.rs)
 
 ~~~rust
 //! Replace a reading at a stable key and compare the two publish receipts.
@@ -19025,7 +19031,7 @@ sensor-b sequence 2 reached offset 2
 sensor-c sequence 3 reached offset 3
 ~~~
 
-[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/pipeline.rs)
+[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/pipeline.rs)
 
 ~~~rust
 //! Submit a bounded group of writes and reconcile each result with its input.
@@ -19091,7 +19097,7 @@ Visible reading-…
 FILTER_EXIT reading-… remains on the topic
 ~~~
 
-[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/filter_exit.rs)
+[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/filter_exit.rs)
 
 ~~~rust
 //! Watch one online sensor enter a view, then leave when it goes offline.
@@ -19160,7 +19166,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Resumed after 1, recovered reading-… at 2
 ~~~
 
-[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/replay.rs)
+[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/replay.rs)
 
 ~~~rust
 //! Open a new session and recover a change published after a saved offset.
@@ -19230,7 +19236,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1
 ~~~
 
-[`examples/rust/query.rs`](https://volts.ethantaubman.com/#examples/rust-query) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/query.rs)
+[`examples/rust/query.rs`](https://volts.ethantaubman.com/#examples/rust-query) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/rust/query.rs)
 
 ~~~rust
 //! Query sensors with a JSON plan on a negotiated Rust session.
@@ -19286,7 +19292,7 @@ Snapshot TS-… value 0
 Live TS-… value 25 ACK 2
 ~~~
 
-[`examples/typescript/readings.mts`](https://volts.ethantaubman.com/#examples/typescript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/readings.mts)
+[`examples/typescript/readings.mts`](https://volts.ethantaubman.com/#examples/typescript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/readings.mts)
 
 ~~~typescript
 import assert from "node:assert/strict";
@@ -19367,7 +19373,7 @@ sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED
 ~~~
 
-[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/publish.mts)
+[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/publish.mts)
 
 ~~~typescript
 // Replace a reading at a stable key and compare the two publish receipts.
@@ -19417,7 +19423,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Online sensors: sensor-a sensor-d
 ~~~
 
-[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/snapshot.mts)
+[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/snapshot.mts)
 
 ~~~typescript
 // Select the two online sensors from a batch of three.
@@ -19478,7 +19484,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 TS-… left the online set FILTER_EXIT
 ~~~
 
-[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/filter_exit.mts)
+[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/filter_exit.mts)
 
 ~~~typescript
 // Observe an offline sensor leaving the online set.
@@ -19543,7 +19549,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Resumed after 1 recovered TS-… at 2
 ~~~
 
-[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/replay.mts)
+[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/replay.mts)
 
 ~~~typescript
 // Open a new session and recover a change published after a saved offset.
@@ -19612,7 +19618,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1 cut 1
 ~~~
 
-[`examples/typescript/query.mts`](https://volts.ethantaubman.com/#examples/typescript-query) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/query.mts)
+[`examples/typescript/query.mts`](https://volts.ethantaubman.com/#examples/typescript-query) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/typescript/query.mts)
 
 ~~~typescript
 // Query sensors with the TypeScript fluent builder.
@@ -19654,7 +19660,7 @@ Snapshot PY-… 0
 Live PY-… value 25 ACK 2
 ~~~
 
-[`examples/python/readings.py`](https://volts.ethantaubman.com/#examples/python-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/readings.py)
+[`examples/python/readings.py`](https://volts.ethantaubman.com/#examples/python-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/readings.py)
 
 ~~~python
 """Observe a seeded reading in a snapshot and its next update in the live feed."""
@@ -19722,7 +19728,7 @@ sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED
 ~~~
 
-[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/publish.py)
+[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/publish.py)
 
 ~~~python
 """Replace a reading at a stable key and compare the two publish receipts."""
@@ -19772,7 +19778,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Online sensors: sensor-a sensor-d
 ~~~
 
-[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/snapshot.py)
+[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/snapshot.py)
 
 ~~~python
 """Select the two online sensors from a batch of three."""
@@ -19826,7 +19832,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 PY-… left the online set FILTER_EXIT
 ~~~
 
-[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/filter_exit.py)
+[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/filter_exit.py)
 
 ~~~python
 """Observe an offline sensor leaving the online set."""
@@ -19886,7 +19892,7 @@ Panel closed
 Audit received PY-… value 25
 ~~~
 
-[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/unsubscribe.py)
+[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/unsubscribe.py)
 
 ~~~python
 """Stop one subscription while another keeps receiving updates."""
@@ -19952,7 +19958,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1 cut 1
 ~~~
 
-[`examples/python/query.py`](https://volts.ethantaubman.com/#examples/python-query) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/query.py)
+[`examples/python/query.py`](https://volts.ethantaubman.com/#examples/python-query) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/python/query.py)
 
 ~~~python
 """Query sensors with a JSON plan on a negotiated Python session."""
@@ -20008,7 +20014,7 @@ Live C-… 2
 ACK 2
 ~~~
 
-[`examples/c/readings.c`](https://volts.ethantaubman.com/#examples/c-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/readings.c)
+[`examples/c/readings.c`](https://volts.ethantaubman.com/#examples/c-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/readings.c)
 
 ~~~c
 #include "volts.h"
@@ -20126,7 +20132,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Config C-… applied at 1
 ~~~
 
-[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/publish.c)
+[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/publish.c)
 
 ~~~c
 #include "volts.h"
@@ -20205,7 +20211,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"site"}
 ~~~
 
-[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/snapshot.c)
+[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/snapshot.c)
 
 ~~~c
 #include "volts.h"
@@ -20302,7 +20308,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"op":"REMOVE","sid":"online","epoch":1,"dseq":"4","p":0,"offset":"2","key":"C-…","reason":"FILTER_EXIT"}
 ~~~
 
-[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/filter-exit.c)
+[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/filter-exit.c)
 
 ~~~c
 #include "volts.h"
@@ -20404,7 +20410,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
 ~~~
 
-[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/replay.c)
+[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/c/replay.c)
 
 ~~~c
 #include "volts.h"
@@ -20507,7 +20513,7 @@ Live CPP-… 2
 ACK 2
 ~~~
 
-[`examples/cpp/readings.cpp`](https://volts.ethantaubman.com/#examples/cpp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/readings.cpp)
+[`examples/cpp/readings.cpp`](https://volts.ethantaubman.com/#examples/cpp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/readings.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20594,7 +20600,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Config CPP-… applied at 1
 ~~~
 
-[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/publish.cpp)
+[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/publish.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20652,7 +20658,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"site"}
 ~~~
 
-[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/snapshot.cpp)
+[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/snapshot.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20728,7 +20734,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"op":"REMOVE","sid":"online","epoch":1,"dseq":"4","p":0,"offset":"2","key":"CPP-…","reason":"FILTER_EXIT"}
 ~~~
 
-[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/filter-exit.cpp)
+[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/filter-exit.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20809,7 +20815,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
 ~~~
 
-[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/replay.cpp)
+[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/cpp/replay.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -20890,7 +20896,7 @@ Snapshot JAVA-… online
 Live JAVA-… value 25 ACK 2
 ~~~
 
-[`examples/java/FirstReading.java`](https://volts.ethantaubman.com/#examples/java-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/FirstReading.java)
+[`examples/java/FirstReading.java`](https://volts.ethantaubman.com/#examples/java-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/FirstReading.java)
 
 ~~~java
 import java.net.URI;
@@ -20975,7 +20981,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 sensor-a-… revision 7120 -> 7125, ACK offsets 1 -> 2
 ~~~
 
-[`examples/java/PublishReading.java`](https://volts.ethantaubman.com/#examples/java-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/PublishReading.java)
+[`examples/java/PublishReading.java`](https://volts.ethantaubman.com/#examples/java-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/PublishReading.java)
 
 ~~~java
 import java.net.URI;
@@ -21022,7 +21028,7 @@ Online sensor …-1
 Online sensor …-3
 ~~~
 
-[`examples/java/SelectReadings.java`](https://volts.ethantaubman.com/#examples/java-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/SelectReadings.java)
+[`examples/java/SelectReadings.java`](https://volts.ethantaubman.com/#examples/java-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/SelectReadings.java)
 
 ~~~java
 import java.net.URI;
@@ -21086,7 +21092,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 JAVA-… went offline, removed from the online sensors view
 ~~~
 
-[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/FilterExit.java)
+[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/FilterExit.java)
 
 ~~~java
 import java.net.URI;
@@ -21146,7 +21152,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Panel stopped, audit received JAVA-…
 ~~~
 
-[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/Unsubscribe.java)
+[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/java/Unsubscribe.java)
 
 ~~~java
 import java.net.URI;
@@ -21206,7 +21212,7 @@ Snapshot CS-… online
 Live CS-… value 25 ACK 2
 ~~~
 
-[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/Program.cs)
+[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/Program.cs)
 
 ~~~csharp
 using Volts;
@@ -21278,7 +21284,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 sensor-a-… revision 7120 -> 7125, ACK offsets 1 -> 2
 ~~~
 
-[`examples/csharp/PublishReading.cs`](https://volts.ethantaubman.com/#examples/csharp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/PublishReading.cs)
+[`examples/csharp/PublishReading.cs`](https://volts.ethantaubman.com/#examples/csharp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/PublishReading.cs)
 
 ~~~csharp
 using Volts;
@@ -21317,7 +21323,7 @@ Online sensor …-1
 Online sensor …-3
 ~~~
 
-[`examples/csharp/SelectReadings.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/SelectReadings.cs)
+[`examples/csharp/SelectReadings.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/SelectReadings.cs)
 
 ~~~csharp
 using Volts;
@@ -21374,7 +21380,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 CS-… went offline, removed from the online sensors view
 ~~~
 
-[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/FilterExit.cs)
+[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/FilterExit.cs)
 
 ~~~csharp
 using Volts;
@@ -21428,7 +21434,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Panel stopped, audit received CS-…
 ~~~
 
-[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/Unsubscribe.cs)
+[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/csharp/Unsubscribe.cs)
 
 ~~~csharp
 using Volts;
@@ -21481,7 +21487,7 @@ Left the online set FILTER_EXIT
 Unsubscribed. The offline sensor remains on the topic.
 ~~~
 
-[`examples/javascript/first-reading.mjs`](https://volts.ethantaubman.com/#examples/javascript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/javascript/first-reading.mjs)
+[`examples/javascript/first-reading.mjs`](https://volts.ethantaubman.com/#examples/javascript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/951332231428dd191a8254f91b99dbd9968f0e8c/examples/javascript/first-reading.mjs)
 
 ~~~javascript
 // Node.js 24+ with no packages. Use a disposable development broker.
