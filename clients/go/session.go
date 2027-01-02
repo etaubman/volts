@@ -65,6 +65,7 @@ type result struct {
 
 type Client struct {
 	ws       *websocket.Conn
+	welcome  json.RawMessage
 	registry registry
 	seq      atomic.Uint64
 	queue    chan request
@@ -74,6 +75,10 @@ type Client struct {
 
 // Connect opens one session. The access token is sent only as part of HELLO.
 func Connect(ctx context.Context, url, token string) (*Client, error) {
+	return connect(ctx, url, token, false)
+}
+
+func connect(ctx context.Context, url, token string, streams bool) (*Client, error) {
 	const protocol = "flux.json.v1"
 	socket, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{protocol}})
 	if err != nil {
@@ -87,6 +92,9 @@ func Connect(ctx context.Context, url, token string) (*Client, error) {
 	}
 	hello := map[string]any{"op": "HELLO", "rid": "hello", "client": "volts-go", "versions": []int{1},
 		"capabilities": []string{"dx_extensions_v1", "dx_read_v1", "dx_query_v1"}}
+	if streams {
+		hello["capabilities"] = []string{"dx_extensions_v1", "dx_read_v1", "dx_query_v1", "dx_changefeed_v1"}
+	}
 	if token != "" {
 		hello["token"] = token
 	}
@@ -98,6 +106,9 @@ func Connect(ctx context.Context, url, token string) (*Client, error) {
 	outcome := client.exchange(ctx, "hello", data)
 	if outcome.err != nil {
 		client.Close()
+		if streams && len(outcome.data) > 0 {
+			return nil, &FrameError{outcome.err, outcome.data}
+		}
 		return nil, outcome.err
 	}
 	var welcome struct {
@@ -110,7 +121,15 @@ func Connect(ctx context.Context, url, token string) (*Client, error) {
 		return nil, ErrInvalid
 	}
 	client.registry = welcome.Extensions
-	go client.serve()
+	if streams {
+		if !client.Supports("dx_changefeed_v1") {
+			client.Close()
+			return nil, ErrUnsupported
+		}
+		client.welcome = outcome.data
+	} else {
+		go client.serve()
+	}
 	return client, nil
 }
 
@@ -174,7 +193,7 @@ func (c *Client) exchange(ctx context.Context, rid string, data []byte) result {
 			if header.Code == "" {
 				return result{err: ErrInvalid}
 			}
-			return result{err: &BrokerError{header.Code, header.Retryable, rid}}
+			return result{data: body, err: &BrokerError{header.Code, header.Retryable, rid}}
 		}
 		return result{data: body}
 	}

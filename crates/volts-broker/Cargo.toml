@@ -19,7 +19,18 @@ path = "src/bin/voltsd.rs"
 name = "volts_stress_bench"
 path = "src/bin/volts_stress_bench/main.rs"
 
+[[example]]
+name = "native_bench"
+required-features = ["native-codecs"]
+
+[[test]]
+name = "native_codecs"
+required-features = ["native-codecs"]
+
 [features]
+route-counters = ["volts-storage/route-counters"]
+# Compile the standalone broker adapter. Runtime configuration still defaults off.
+native-codecs = ["dep:volts-codec"]
 # A/B control: disable the cheap small-row gate and use clone-then-size check.
 i5-preencode-ungated = []
 # Experiment control: turn off wide-row pre-encoding entirely (merge path only).
@@ -27,6 +38,7 @@ i5-preencode-off = []
 
 [dependencies]
 volts-schema = { path = "../volts-schema" }
+volts-codec = { path = "../volts-codec", optional = true }
 volts-types = { path = "../volts-types" }
 volts-instrument = { path = "../volts-instrument" }
 volts-model = { path = "../volts-model" }

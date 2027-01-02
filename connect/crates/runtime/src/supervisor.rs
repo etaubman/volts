@@ -6,8 +6,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::schedule::ByteScheduler;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Credits {
     pub records: usize,
@@ -158,17 +156,22 @@ impl Checkpoint for MemoryCheckpoint {
     }
 
     fn settle(&mut self, lane: &str, ordinal: u64) -> u64 {
+        if ordinal <= self.prefix(lane) {
+            return self.prefix(lane);
+        }
         self.settled
             .entry(lane.to_string())
             .or_default()
             .insert(ordinal);
         let mut prefix = self.prefix(lane);
         loop {
-            let next = prefix + 1;
+            let Some(next) = prefix.checked_add(1) else {
+                break;
+            };
             if self
                 .settled
-                .get(lane)
-                .is_some_and(|set| set.contains(&next))
+                .get_mut(lane)
+                .is_some_and(|set| set.remove(&next))
             {
                 prefix = next;
             } else {
@@ -185,6 +188,10 @@ struct LaneState {
     epoch: i64,
     queue: VecDeque<Record>,
     queued_bytes: usize,
+    // Hold credit even for confirmed successors behind a gap.
+    submitted: BTreeMap<u64, Pending>,
+    submitted_bytes: usize,
+    served: u128,
     max_records: usize,
     max_bytes: usize,
     blocked: bool,
@@ -193,12 +200,19 @@ struct LaneState {
     max_seen_bytes: usize,
 }
 
+#[derive(Debug, Clone)]
+struct Pending {
+    epoch: i64,
+    bytes: usize,
+    confirmed: bool,
+}
+
 pub struct Runtime<S, K, C> {
     pub source: S,
     pub sinks: BTreeMap<String, K>,
     pub checkpoint: C,
     lanes: BTreeMap<String, LaneState>,
-    scheduler: ByteScheduler,
+    virtual_time: u128,
     admitted: usize,
     admitted_limit: usize,
 }
@@ -210,7 +224,7 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
             sinks: BTreeMap::new(),
             checkpoint,
             lanes: BTreeMap::new(),
-            scheduler: ByteScheduler::new(Vec::new()),
+            virtual_time: 0,
             admitted: 0,
             admitted_limit,
         }
@@ -224,6 +238,10 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
         max_records: usize,
         max_bytes: usize,
     ) {
+        // Replacing a registered sink would discard unresolved ownership.
+        if self.lanes.contains_key(lane) {
+            return;
+        }
         self.sinks.insert(lane.to_string(), sink);
         self.lanes.insert(
             lane.to_string(),
@@ -231,6 +249,9 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
                 epoch,
                 queue: VecDeque::new(),
                 queued_bytes: 0,
+                submitted: BTreeMap::new(),
+                submitted_bytes: 0,
+                served: self.virtual_time,
                 max_records,
                 max_bytes,
                 blocked: false,
@@ -239,7 +260,6 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
                 max_seen_bytes: 0,
             },
         );
-        self.scheduler = ByteScheduler::new(self.lanes.keys().cloned().collect());
     }
 
     pub fn admit_from_source(
@@ -254,8 +274,12 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
         if state.blocked {
             return Err(RuntimeError::Ambiguous);
         }
-        let room_records = state.max_records.saturating_sub(state.queue.len());
-        let room_bytes = state.max_bytes.saturating_sub(state.queued_bytes);
+        let room_records = state
+            .max_records
+            .saturating_sub(state.queue.len() + state.submitted.len());
+        let room_bytes = state
+            .max_bytes
+            .saturating_sub(state.queued_bytes + state.submitted_bytes);
         let take = Credits {
             records: credits
                 .records
@@ -268,6 +292,26 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
         }
         let records = self.source.poll(lane, take)?;
         let count = records.len();
+        let mut remaining = take.bytes;
+        let mut last = state
+            .queue
+            .back()
+            .map(|r| r.ordinal)
+            .or_else(|| state.submitted.last_key_value().map(|(&n, _)| n))
+            .unwrap_or_else(|| self.checkpoint.prefix(lane));
+        if count > take.records
+            || records.iter().any(|r| {
+                let invalid = r.lane != lane
+                    || r.bytes.len() > remaining
+                    || last.checked_add(1) != Some(r.ordinal);
+                remaining = remaining.saturating_sub(r.bytes.len());
+                last = r.ordinal;
+                invalid
+            })
+        {
+            self.lanes.get_mut(lane).unwrap().blocked = true;
+            return Err(RuntimeError::Bound);
+        }
         let state = self.lanes.get_mut(lane).unwrap();
         for record in records {
             state.queued_bytes += record.bytes.len();
@@ -280,14 +324,35 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
     }
 
     pub fn step(&mut self) -> Result<Option<String>, RuntimeError> {
-        let Some(lane) = self.scheduler.next(1).map(str::to_string) else {
-            return Ok(None);
-        };
-        if self.queued(&lane).0 > 0 {
-            let _ = self.dispatch_lane(&lane);
+        // Poll callbacks independently of dispatch, including empty queues.
+        let mut ready = Vec::new();
+        let mut polls = Vec::new();
+        for (lane, state) in &self.lanes {
+            if state.blocked {
+                continue;
+            }
+            if !state.submitted.is_empty() {
+                polls.push(lane.clone());
+            }
+            if !state.queue.is_empty() {
+                ready.push((state.served.max(self.virtual_time), lane.clone()));
+            }
         }
-        let _ = self.confirm_lane(&lane);
-        Ok(Some(lane))
+        let mut progress = None;
+        for lane in polls {
+            if self.confirm_lane(&lane)?.is_some() {
+                progress = Some(lane);
+            }
+        }
+        ready.sort_unstable();
+        for (time, lane) in ready {
+            if self.dispatch_lane(&lane)? == Submit::Accepted {
+                self.virtual_time = time;
+                self.confirm_lane(&lane)?;
+                return Ok(Some(lane));
+            }
+        }
+        Ok(progress)
     }
 
     pub fn dispatch_lane(&mut self, lane: &str) -> Result<Submit, RuntimeError> {
@@ -305,11 +370,18 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
         {
             return Err(RuntimeError::Ambiguous);
         }
-        let submit = self
+        let submit = match self
             .sinks
             .get_mut(lane)
             .ok_or(RuntimeError::Bound)?
-            .submit(&record)?;
+            .submit(&record)
+        {
+            Ok(result) => result,
+            Err(error) => {
+                self.mark_ambiguous(lane, &record.key);
+                return Err(error);
+            }
+        };
         match submit {
             Submit::Stuck => Ok(Submit::Stuck),
             Submit::Poison => {
@@ -320,25 +392,68 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
             }
             Submit::Accepted => {
                 let state = self.lanes.get_mut(lane).unwrap();
-                if let Some(done) = state.queue.pop_front() {
-                    state.queued_bytes = state.queued_bytes.saturating_sub(done.bytes.len());
-                }
-                self.admitted = self.admitted.saturating_sub(1);
+                state.queue.pop_front();
+                let bytes = record.bytes.len();
+                state.queued_bytes -= bytes;
+                state.submitted_bytes += bytes;
+                state.served = state.served.max(self.virtual_time) + bytes.max(1) as u128;
+                state.submitted.insert(
+                    record.ordinal,
+                    Pending {
+                        epoch: state.epoch,
+                        bytes,
+                        confirmed: false,
+                    },
+                );
                 Ok(Submit::Accepted)
             }
         }
     }
 
     pub fn confirm_lane(&mut self, lane: &str) -> Result<Option<u64>, RuntimeError> {
-        let Some(ordinal) = self
+        let state = self.lanes.get_mut(lane).ok_or(RuntimeError::Bound)?;
+        if state.blocked {
+            return Err(RuntimeError::Ambiguous);
+        }
+        let ordinal = match self
             .sinks
             .get_mut(lane)
             .ok_or(RuntimeError::Bound)?
-            .confirm()?
-        else {
-            return Ok(None);
+            .confirm()
+        {
+            Ok(Some(n)) => n,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                state.blocked = true;
+                return Err(error);
+            }
         };
-        Ok(Some(self.checkpoint.settle(lane, ordinal)))
+        if ordinal <= self.checkpoint.prefix(lane) {
+            return Ok(None);
+        }
+        let Some(pending) = state.submitted.get_mut(&ordinal) else {
+            state.blocked = true;
+            return Err(RuntimeError::Ambiguous);
+        };
+        if pending.epoch != state.epoch {
+            state.blocked = true;
+            return Err(RuntimeError::Fenced);
+        }
+        if pending.confirmed {
+            return Ok(None);
+        }
+        pending.confirmed = true;
+        let prefix = self.checkpoint.settle(lane, ordinal);
+        while state
+            .submitted
+            .first_key_value()
+            .is_some_and(|(&n, p)| n <= prefix && p.confirmed)
+        {
+            let (_, p) = state.submitted.pop_first().unwrap();
+            state.submitted_bytes -= p.bytes;
+            self.admitted -= 1;
+        }
+        Ok(Some(prefix))
     }
 
     pub fn mark_ambiguous(&mut self, lane: &str, key: &str) {
@@ -352,6 +467,11 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
         let state = self.lanes.get_mut(lane).ok_or(RuntimeError::Bound)?;
         if epoch <= state.epoch {
             return Err(RuntimeError::Fenced);
+        }
+        // The sink contract returns bare ordinals. Require reconciliation
+        // before a new owner can reuse a lane with outstanding submissions.
+        if !state.submitted.is_empty() {
+            state.blocked = true;
         }
         state.epoch = epoch;
         Ok(())
@@ -369,11 +489,22 @@ impl<S: Source, K: Sink, C: Checkpoint> Runtime<S, K, C> {
         for _ in 0..steps {
             let lanes: Vec<String> = self.lanes.keys().cloned().collect();
             for lane in lanes {
-                let _ = self.dispatch_lane(&lane);
-                let _ = self.confirm_lane(&lane);
+                let state = &self.lanes[&lane];
+                if state.blocked {
+                    continue;
+                }
+                if !state.queue.is_empty() {
+                    self.dispatch_lane(&lane)?;
+                }
+                if !self.lanes[&lane].submitted.is_empty() {
+                    self.confirm_lane(&lane)?;
+                }
+            }
+            if self.admitted == 0 {
+                break;
             }
         }
-        if self.lanes.values().any(|lane| !lane.queue.is_empty()) {
+        if self.admitted != 0 || self.lanes.values().any(|lane| lane.blocked) {
             return Err(RuntimeError::Deadline);
         }
         Ok(())

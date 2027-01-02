@@ -67,7 +67,8 @@ impl Broker {
             .arg(format!("127.0.0.1:{admin_port}"))
             .args(extra)
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            // Preserve fatal shutdown diagnostics in the test log.
+            .stderr(Stdio::inherit());
         if let Some(dir) = data_dir {
             cmd.arg("--data-dir").arg(dir);
         }

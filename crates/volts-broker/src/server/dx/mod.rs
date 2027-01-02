@@ -6,6 +6,8 @@ use std::sync::Arc;
 use tokio::time::timeout_at;
 
 mod aggregate;
+#[cfg(feature = "native-codecs")]
+mod codecs;
 mod derived;
 mod history;
 pub(crate) mod index;
@@ -344,6 +346,15 @@ impl Session {
                 self.feed_value(&err).await;
                 return Ok(());
             }
+            #[cfg(feature = "native-codecs")]
+            if let Some(native) = self.state.topics.native_topic(&topic) {
+                if page.cut["generation"] != format!("g{}", native.layout.generation())
+                    || page.revision != self.state.auth.revision()
+                {
+                    return Err(EXPIRED);
+                }
+                return self.dx_page(rid, page).await;
+            }
             let engine = self.state.topics.existing(Some(&topic)).ok_or(EXPIRED)?;
             let owner = timeout_at(deadline, engine.read())
                 .await
@@ -360,6 +371,10 @@ impl Session {
         if let Some(err) = self.dx_access(&topic, rid) {
             self.feed_value(&err).await;
             return Ok(());
+        }
+        #[cfg(feature = "native-codecs")]
+        if let Some(binding) = self.state.topics.native_topic(&topic).cloned() {
+            return self.dx_native_start(rid, req, binding, deadline);
         }
         let engine = self
             .state
@@ -490,6 +505,14 @@ impl Session {
         self.feed_value(&reply).await;
         Ok(())
     }
+}
+
+fn description(rid: &Value, topic: &str, cut: &Value, schema: &Value, durable: bool) -> Value {
+    json!({"op":"TOPIC_DESCRIPTION","rid":rid,"topic":topic,"generation":cut["generation"],"cut":cut,
+        "schemaId":schema["schemaId"],"schemaVersion":schema["schemaVersion"],"schemaHash":schema["schemaHash"],
+        "keyField":schema["key"],"mode":if durable{"journaled"}else{"memory"},
+        "actions":["subscribe"],"limits":{"maxKeys":MAX_KEYS,"maxScanRows":MAX_ROWS},
+        "guarantees":if durable{vec!["memory","journaled","local-durable"]}else{vec!["memory"]}})
 }
 
 fn check_request(req: &Value, op: &str) -> Result<(), Fault> {
@@ -677,11 +700,13 @@ async fn execute(
             .map(|s| s.describe())
             .unwrap_or_default();
         drop(owner);
-        return Ok(Output::Reply(
-            json!({"op":"TOPIC_DESCRIPTION","rid":rid,"topic":topic,"generation":cut["generation"],"cut":cut,
-            "schemaId":schema["schemaId"],"schemaVersion":schema["schemaVersion"],"schemaHash":schema["schemaHash"],"keyField":schema["key"],"mode":if durable{"journaled"}else{"memory"},
-            "actions":["subscribe"],"limits":{"maxKeys":MAX_KEYS,"maxScanRows":MAX_ROWS},"guarantees":if durable{vec!["memory","journaled","local-durable"]}else{vec!["memory"]}}),
-        ));
+        return Ok(Output::Reply(description(
+            &req["rid"],
+            topic,
+            &cut,
+            &schema,
+            durable,
+        )));
     }
     let key_field = owner
         .topic_schema

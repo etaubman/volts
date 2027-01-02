@@ -101,26 +101,31 @@ impl ProducerLedger {
     }
 
     pub fn lookup(&self, key: &ProducerKey, digest: &str) -> ProducerLookup {
-        if let Some(hw) = self.high_water.get(key) {
-            if key.sequence + 1 < *hw {
-                return ProducerLookup::SequenceGap;
-            }
-            if key.sequence > *hw + 1 {
-                return ProducerLookup::SequenceGap;
-            }
-        }
         if let Some(out) = self.index.get(key) {
             if out.digest == digest {
                 return ProducerLookup::Duplicate(out.offset);
             }
             return ProducerLookup::SequenceConflict;
         }
-        if self
-            .high_water
-            .get(key)
-            .is_some_and(|hw| key.sequence <= *hw)
-        {
-            return ProducerLookup::OutcomeUnknown;
+        // Outcomes use the full sequence. Watermarks are keyed by lane,
+        // with sequence zero, and outlive eviction from the outcome index.
+        let lane = ProducerKey {
+            sequence: 0,
+            ..key.clone()
+        };
+        if let Some(&high) = self.high_water.get(&lane) {
+            if key.sequence <= high {
+                return ProducerLookup::OutcomeUnknown;
+            }
+            // Internal writers can resume beyond an installed snapshot.
+            // Only client producer sessions require consecutive admission.
+            if key
+                .producer_id
+                .starts_with(crate::extras::CLIENT_PRODUCER_PREFIX)
+                && key.sequence > high.saturating_add(1)
+            {
+                return ProducerLookup::SequenceGap;
+            }
         }
         ProducerLookup::New
     }

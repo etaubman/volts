@@ -1,5 +1,18 @@
 # Volts for C
 
+## Five-minute quickstart
+
+From the repository root, use a disposable local broker at the URL below. With the broker binary built, start it in another terminal with `target/debug/volts-broker`.
+
+```sh
+cargo build --locked -p volts-ffi
+cc -std=c11 -Icrates/volts-ffi/include clients/c/quickstart.c -Ltarget/debug -Wl,-rpath,"$PWD/target/debug" -lvolts_ffi -o target/quick-5
+target/quick-5 ws://127.0.0.1:9000/v1/ws
+```
+
+Use volts_session_open_streams for changefeeds. Copy borrowed strings before the next read. The example prints the matching ACK or ERROR. Inspect the JSON code and retryable fields before acting on a refusal. After a disconnect, open a fresh session and subscribe from the last processed bookmark. Never resend an uncertain write automatically. See the [live matrix](../../docs/SDK_CONFORMANCE.md).
+
+
 The [C header](../../crates/volts-ffi/include/volts.h) exposes blocking JSON WebSocket sessions and binary frame decoding. Run the [order example](../../examples/c/orders.c) from the repository root with a C11 compiler and the [local broker build tools](../../examples/README.md).
 
 ```sh

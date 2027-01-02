@@ -30,6 +30,7 @@ dotnet build clients/csharp/Volts.Tests/Volts.Tests.csproj --nologo \
   -p:StartupObject=DxLiveTest --output target/dx-dotnet
 export VOLTS_DX_DOTNET="$PWD/target/dx-dotnet/Volts.Tests.dll"
 (cd clients/go && go test -race -mod=readonly ./...)
+"$python" -B scripts/test_desk_live_freshness.py -v
 "$python" -B scripts/test_dx_testkit.py -v
 bash scripts/schema/check.sh "$python"
 "$python" -B scripts/test_dx_cli.py -v

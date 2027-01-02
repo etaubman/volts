@@ -23,11 +23,11 @@
     ]
   },
   "counts": {
-    "cli-flag": 31,
+    "cli-flag": 39,
     "error-code": 24,
-    "sdk-method": 197,
+    "sdk-method": 201,
     "sdk-type": 39,
-    "sdk-export": 86,
+    "sdk-export": 91,
     "binary-codec": 5,
     "wire-op": 89,
     "capability": 18,
@@ -304,6 +304,86 @@
       "default": null,
       "takesValue": true,
       "docs": "Bind one topic to a manifest, repeat once per topic.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.codec_registry",
+      "kind": "cli-flag",
+      "name": "--codec-registry",
+      "field": "codec_registry",
+      "default": null,
+      "takesValue": false,
+      "docs": "Enable native WebSocket profiles for operator-bound topics.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.codec_layout",
+      "kind": "cli-flag",
+      "name": "--codec-layout",
+      "field": "codec_layout",
+      "default": null,
+      "takesValue": true,
+      "docs": "Versioned layout JSON sidecar for a matching --topic-manifest. Repeat per topic.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.enable_protobuf",
+      "kind": "cli-flag",
+      "name": "--enable-protobuf",
+      "field": "enable_protobuf",
+      "default": null,
+      "takesValue": false,
+      "docs": "Also accept the experimental Protobuf profile on layouts declaring it.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.native_data_dir",
+      "kind": "cli-flag",
+      "name": "--native-data-dir",
+      "field": "native_data_dir",
+      "default": null,
+      "takesValue": true,
+      "docs": "Dedicated journaled native root. Never point an R2 writer at it.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.create_native_root",
+      "kind": "cli-flag",
+      "name": "--create-native-root",
+      "field": "create_native_root",
+      "default": null,
+      "takesValue": false,
+      "docs": "Activate a new, empty native data root. Omit this on restart.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.native_mixed",
+      "kind": "cli-flag",
+      "name": "--native-mixed",
+      "field": "native_mixed",
+      "default": null,
+      "takesValue": false,
+      "docs": "Allow authorized JSON business access to mapped native topics.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.native_no_bind",
+      "kind": "cli-flag",
+      "name": "--native-no-bind",
+      "field": "native_no_bind",
+      "default": null,
+      "takesValue": false,
+      "docs": "Suppress native WebSocket negotiation on a recovery reader.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.native_read_only",
+      "kind": "cli-flag",
+      "name": "--native-read-only",
+      "field": "native_read_only",
+      "default": null,
+      "takesValue": false,
+      "docs": "Recover existing native state and refuse all native writes.",
       "binary": "volts-broker"
     },
     {
@@ -1272,6 +1352,51 @@
       "language": "typescript",
       "file": "binary.ts",
       "signature": "decodeGoldenWelcomePayload(payload: Uint8Array): Record<string, unknown>"
+    },
+    {
+      "id": "typescript.FixedQuote",
+      "kind": "sdk-export",
+      "name": "FixedQuote",
+      "owner": null,
+      "language": "typescript",
+      "file": "native_quote.ts",
+      "signature": "interface FixedQuote"
+    },
+    {
+      "id": "typescript.fn.decodeSbeQuote",
+      "kind": "sdk-export",
+      "name": "decodeSbeQuote",
+      "owner": null,
+      "language": "typescript",
+      "file": "native_quote.ts",
+      "signature": "decodeSbeQuote(bytes: Uint8Array): FixedQuote"
+    },
+    {
+      "id": "typescript.fn.decodeProtobufQuote",
+      "kind": "sdk-export",
+      "name": "decodeProtobufQuote",
+      "owner": null,
+      "language": "typescript",
+      "file": "native_quote.ts",
+      "signature": "decodeProtobufQuote(bytes: Uint8Array): FixedQuote"
+    },
+    {
+      "id": "typescript.fn.quoteJson",
+      "kind": "sdk-export",
+      "name": "quoteJson",
+      "owner": null,
+      "language": "typescript",
+      "file": "native_quote.ts",
+      "signature": "quoteJson(value: FixedQuote)"
+    },
+    {
+      "id": "typescript.fn.decodeBidAskQuote",
+      "kind": "sdk-export",
+      "name": "decodeBidAskQuote",
+      "owner": null,
+      "language": "typescript",
+      "file": "native_quote.ts",
+      "signature": "decodeBidAskQuote(bytes: Uint8Array)"
     },
     {
       "id": "typescript.ReducerStats",
@@ -2750,6 +2875,15 @@
       "signature": "VoltsSession.topic(self, name: str, decode: Callable[[Frame], Any] | None = None)"
     },
     {
+      "id": "python.VoltsSession.send_frame",
+      "kind": "sdk-method",
+      "name": "send_frame",
+      "owner": "VoltsSession",
+      "language": "python",
+      "file": "session.py",
+      "signature": "VoltsSession.send_frame(self, frame: Frame)"
+    },
+    {
       "id": "python.VoltsSession.receive",
       "kind": "sdk-method",
       "name": "receive",
@@ -2905,6 +3039,30 @@
       "owner": "VoltsSession",
       "language": "java",
       "signature": "VoltsSession.connectDx"
+    },
+    {
+      "id": "java.VoltsSession.connectStreams",
+      "kind": "sdk-method",
+      "name": "connectStreams",
+      "owner": "VoltsSession",
+      "language": "java",
+      "signature": "VoltsSession.connectStreams"
+    },
+    {
+      "id": "java.VoltsSession.sendFrame",
+      "kind": "sdk-method",
+      "name": "sendFrame",
+      "owner": "VoltsSession",
+      "language": "java",
+      "signature": "VoltsSession.sendFrame"
+    },
+    {
+      "id": "java.VoltsSession.receiveFrame",
+      "kind": "sdk-method",
+      "name": "receiveFrame",
+      "owner": "VoltsSession",
+      "language": "java",
+      "signature": "VoltsSession.receiveFrame"
     },
     {
       "id": "java.VoltsSession.welcome",

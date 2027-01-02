@@ -242,3 +242,115 @@ fn divergent_retry_blocks() {
     let err = store.admit(&request("evt", b"two", 1)).unwrap_err();
     assert!(matches!(err, StoreError::Divergent(_)));
 }
+
+#[test]
+fn q04_07_duplicate_and_reordered_legs() {
+    let path = temp_db("legs");
+    let mut store = open_route(&path);
+    for origin in ["one", "two"] {
+        let mut req = request(origin, origin.as_bytes(), 1);
+        req.legs.push(LegSpec {
+            destination: "audit".into(),
+            body: req.mapped_bytes.clone(),
+        });
+        store.admit(&req).unwrap();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (ordinal, index) in [(2, 1), (1, 0), (1, 0), (2, 0), (2, 1), (1, 1), (1, 1)] {
+        seen.insert((ordinal, index));
+        let expected = (1..=2)
+            .take_while(|&n| (0..2).all(|i| seen.contains(&(n, i))))
+            .count() as i64;
+        let safe = store
+            .settle_leg(SettleLeg {
+                route_id: "lab",
+                generation: "g1",
+                lane_id: "p0",
+                ordinal,
+                destination: ["volts", "audit"][index as usize],
+                leg_index: index,
+                receipt: "ok",
+                epoch: 1,
+            })
+            .unwrap();
+        assert_eq!(safe, expected);
+    }
+    drop(store);
+    assert_eq!(
+        open_route(&path).lane_progress("lab", "g1", "p0").unwrap(),
+        (2, 2)
+    );
+}
+
+#[test]
+fn q04_09_reopen() {
+    use std::process::{exit, Command};
+    if let Ok(stage) = std::env::var("Q04_CRASH_STAGE") {
+        let path = PathBuf::from(std::env::var_os("Q04_DB").unwrap());
+        let mut store = open_route(&path);
+        store.admit(&request("key:1", b"first", 1)).unwrap();
+        if stage == "intent" {
+            exit(70);
+        }
+        store.mark_sent("lab", "g1", "p0", 1, 1).unwrap();
+        fs::write(path.with_extension("remote"), b"key:1 first").unwrap();
+        if stage == "accepted" {
+            exit(71);
+        }
+        assert_eq!(
+            fs::read(path.with_extension("remote")).unwrap(),
+            b"key:1 first"
+        );
+        exit(72);
+    }
+    for (stage, code) in [("intent", 70), ("accepted", 71), ("receipt", 72)] {
+        let path = temp_db(stage);
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "q04_09_reopen"])
+            .env("Q04_CRASH_STAGE", stage)
+            .env("Q04_DB", &path)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(code));
+        let mut store = open_route(&path);
+        assert_eq!(store.unresolved("lab", "g1", "p0").unwrap(), vec![1]);
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let original:(String,Vec<u8>,String,i64,Vec<u8>)=conn.query_row("SELECT origin_tuple,mapped_bytes,producer_id,producer_seq,body FROM event JOIN leg USING(route_id,source_generation,lane_id,ordinal)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).unwrap();
+        assert_eq!(
+            original,
+            (
+                "key:1".into(),
+                b"first".to_vec(),
+                "connect-f02".into(),
+                1,
+                b"first".to_vec()
+            )
+        );
+        assert_eq!(store.admit(&request("key:1", b"first", 1)).unwrap(), 1);
+        store.admit(&request("key:2", b"second", 1)).unwrap();
+        assert!(
+            store.mark_sent("lab", "g1", "p0", 2, 1).is_err(),
+            "unresolved predecessor after {stage}"
+        );
+        let remote = path.with_extension("remote");
+        if stage == "intent" {
+            assert!(!remote.exists());
+            store.mark_sent("lab", "g1", "p0", 1, 1).unwrap();
+            fs::write(&remote, b"key:1 first").unwrap();
+        }
+        assert_eq!(fs::read(remote).unwrap(), b"key:1 first");
+        store
+            .settle_leg(SettleLeg {
+                route_id: "lab",
+                generation: "g1",
+                lane_id: "p0",
+                ordinal: 1,
+                destination: "volts",
+                leg_index: 0,
+                receipt: "verified",
+                epoch: 1,
+            })
+            .unwrap();
+        store.mark_sent("lab", "g1", "p0", 2, 1).unwrap();
+    }
+}

@@ -1,0 +1,67 @@
+{
+  "profileVersion": 1,
+  "topic": "quotes",
+  "generation": 1,
+  "manifestHash": "c3ea7ab1aec8980a02566b241de4cfea52115f7452104c60de19661ee6cfab13",
+  "schemaId": 42,
+  "templateId": 1,
+  "layoutVersion": 1,
+  "message": "Quote",
+  "byteOrder": "littleEndian",
+  "blockLength": 41,
+  "codecs": [
+    "sbe",
+    "protobuf"
+  ],
+  "fields": [
+    {
+      "name": "symbol",
+      "id": 1,
+      "offset": 0,
+      "width": 16
+    },
+    {
+      "name": "price",
+      "id": 2,
+      "offset": 16,
+      "width": 8,
+      "scale": 4
+    },
+    {
+      "name": "size",
+      "id": 3,
+      "offset": 24,
+      "width": 8
+    },
+    {
+      "name": "eventTime",
+      "id": 4,
+      "offset": 32,
+      "width": 8
+    },
+    {
+      "name": "status",
+      "id": 5,
+      "offset": 40,
+      "width": 1,
+      "codes": [
+        {
+          "label": "OPEN",
+          "code": 1
+        },
+        {
+          "label": "FILLED",
+          "code": 2
+        },
+        {
+          "label": "CANCELED",
+          "code": 3
+        },
+        {
+          "label": "REJECTED",
+          "code": 4
+        }
+      ]
+    }
+  ]
+}
