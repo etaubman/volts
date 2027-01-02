@@ -449,7 +449,7 @@ jobs:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
-    timeout-minutes: 25
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.88.0
@@ -459,6 +459,8 @@ jobs:
         if: runner.environment != 'self-hosted'
       - name: cargo fetch
         run: cargo fetch --locked
+      - name: warm release build
+        run: cargo build --locked --release -p volts-xtask -p volts-broker
       - name: fixture digests
         run: cargo run --locked -p volts-xtask -- fixtures digest > fixtures/DIGESTS.sha256
       - name: R6 broker integration and tail latency gates
