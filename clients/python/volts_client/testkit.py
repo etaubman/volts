@@ -107,6 +107,8 @@ class VoltsTestBroker:
         deadline = time.monotonic() + self.timeout
         # A caller's operator, cluster and auth settings must never reach this process.
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("VOLTS_")}
+        # Readiness depends on the private child reporting both completed binds.
+        env["RUST_LOG"] = "volts_broker::server=info"
         log = self.directory / "broker.log"
         tail = "startup timeout"
         while time.monotonic() < deadline:
@@ -133,21 +135,27 @@ class VoltsTestBroker:
                 args.extend(["--query-indexes",str(catalog)])
             if self.journaled:
                 args.extend(["--data-dir", str(self.directory / "data")])
+            # Reachability alone can belong to an unrelated listener that
+            # won the bind race. Only this process writes its startup log.
+            # Exclude previous attempts and restarts in the same directory.
             with log.open("ab") as sink:
+                start = sink.tell()
                 self._child = subprocess.Popen(args, cwd=self.directory, env=env,
                     stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self._endpoint = f"ws://127.0.0.1:{port}/v1/ws"
-            while time.monotonic() < deadline and self._child.poll() is None:
-                try:
-                    with socket.create_connection(("127.0.0.1", admin), timeout=0.1):
-                        pass
-                    with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+            markers = (f"admin listening on 127.0.0.1:{admin}".encode(),
+                       f"websocket listening on ws://127.0.0.1:{port}".encode())
+            with log.open("rb") as source:
+                while time.monotonic() < deadline and self._child.poll() is None:
+                    source.seek(start)
+                    lines = source.read().splitlines()
+                    if all(any(line.endswith(marker) for line in lines) for marker in markers):
                         if self._child.poll() is None:
                             return
-                except OSError:
                     time.sleep(0.02)
-            tail = log.read_bytes()[-2048:].decode(errors="replace")
+                source.seek(start)
+                tail = source.read()[-2048:].decode(errors="replace")
             if "address already in use" not in tail.lower() and "10048" not in tail:
                 break
         self._stop()
