@@ -10,6 +10,7 @@
  */
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { deskMeasurements } from "./desk-measure.mjs";
 
 const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -32,6 +33,10 @@ export const SCORED_THRESHOLDS = Object.freeze({
   "D-benefit": ">=80% fewer predicate evaluations and >=20% lower broker CPU at identical output semantics",
   "D-guardrail": "no private result divergence; unique-plan workload within 5% CPU and p99, or sharing disabled for that class",
   "changed-row-display-p99": "<=500 ms",
+  "all-user-stricter-pooled-p99": "<=500 ms",
+  "healthy-reader-steady-age": "<=500 ms per healthy reader during steady periods",
+  "repair-p99": "<=5 s from network resume to validated live image under retained history",
+  "drain": "all clients reconciled within the declared 30 s drain in D1/D2/D4",
   "rate-gate": "generator >=95% of requested rate; exact total ACK count per lane",
   "broker-memory-cap": "3072 MiB",
 });
@@ -129,11 +134,11 @@ function scoreTrackBPair(doc, frozen) {
 }
 
 // Desk load report from scripts/dx_desk_load.py.
-function scoreDeskLoad(doc, frozen) {
+export function scoreDeskLoad(doc, frozen) {
   const cfg = doc.configuration ?? {};
   const mc = doc.mixedCounts ?? {};
-  const rows = [];
-  rows.push(
+  const rows = deskMeasurements(doc, (id, part, fn) => gate(frozen, id, part, fn));
+  if (!doc.measurement && !cfg.measure) rows.push(
     gate(frozen, "changed-row-display-p99", "display p99 <=500 ms", () => {
       need(doc.status === "reconciled", "run status " + JSON.stringify(doc.status) + ", not reconciled");
       const d = doc.display ?? {};
@@ -157,11 +162,16 @@ function scoreDeskLoad(doc, frozen) {
           missing.push(lane + " ingress");
         } else {
           parts.push(lane + " " + ingress + "/s of " + requested);
-          if (ingress < 0.95 * requested) miss = true;
+          const elapsed = mc[lane + "ElapsedNs"];
+          if (elapsed !== undefined) {
+            need(Number.isSafeInteger(elapsed) && elapsed >= cfg.seconds * 1e9 &&
+              Number.isSafeInteger(sent) && sent >= 0, "invalid lane clock or count");
+            if (BigInt(sent) * 100000000000n < 95n * BigInt(requested) * BigInt(elapsed)) miss = true;
+          } else if (ingress < 0.95 * requested) miss = true;
         }
         if (Number.isInteger(ack) && Number.isInteger(sent)) {
           parts.push(lane + " ACK " + ack + "/" + sent);
-          if (ack !== sent) miss = true;
+          if (ack !== sent || sent !== requested * cfg.seconds) miss = true;
         } else {
           missing.push(lane + " ACK count");
         }
@@ -176,7 +186,7 @@ function scoreDeskLoad(doc, frozen) {
     gate(frozen, "broker-memory-cap", "peak broker memory <=3072 MiB", () => {
       need(Number.isInteger(doc.peakBrokerKiB) && doc.peakBrokerKiB > 0, "peakBrokerKiB missing");
       const mib = doc.peakBrokerKiB / 1024;
-      return { verdict: mib <= 3072 ? "PASS" : "FAIL", measured: mib.toFixed(0) + " MiB" };
+      return { verdict: mib <= 3072 ? "PASS" : "FAIL", measured: mib + " MiB" };
     }),
   );
   return rows;

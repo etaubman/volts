@@ -1,0 +1,47 @@
+name: Desk publisher attribution
+on:
+  schedule:
+    - cron: '42 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/desk_cost.py
+      - .github/workflows/desk-cost.yml
+
+permissions:
+  contents: read
+jobs:
+  cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      TOKIO_WORKER_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install websockets==16.0
+      - run: cargo build --locked -p volts-broker --bin volts-broker
+      - name: Q03-06
+        shell: bash
+        run: |
+          mkdir -p cost
+          git rev-parse HEAD > cost/environment
+          rustc -Vv >> cost/environment
+          uname -a >> cost/environment
+          sha256sum target/debug/volts-broker >> cost/environment
+          echo 'python -B scripts/desk_cost.py target/debug/volts-broker' >> cost/environment
+          python -B scripts/desk_cost.py target/debug/volts-broker | tee cost/results.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desk-cost
+          path: cost/
+          if-no-files-found: error
