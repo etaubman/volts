@@ -28,7 +28,8 @@ import java.util.concurrent.TimeoutException;
 final class WebSocketTest {
     private static final Duration WAIT = Duration.ofSeconds(5);
 
-    private interface Client { void run(URI url) throws Exception; }
+    interface Client { void run(URI url) throws Exception; }
+    interface Script { void run(Socket socket, DataOutputStream out) throws Exception; }
     private interface Peer { void reply(DataOutputStream out) throws Exception; }
 
     private static ServerSocket bind() throws IOException {
@@ -40,6 +41,19 @@ final class WebSocketTest {
     }
 
     private static void exchange(boolean negotiate, String token, Peer peer, Client client) throws Exception {
+        exchange("flux.json.v1", negotiate, (socket, out) -> {
+            var hello = readControl(socket);
+            assert hello.get("op").getAsString().equals("HELLO");
+            assert hello.get("rid").getAsString().equals("1");
+            assert hello.get("versions").toString().equals("[1]");
+            assert hello.get("client").getAsString().equals("volts-java");
+            if (token == null) assert !hello.has("token");
+            else assert hello.get("token").getAsString().equals(token);
+            peer.reply(out);
+        }, client);
+    }
+
+    static void exchange(String protocol, boolean negotiate, Script script, Client client) throws Exception {
         try (var server = bind()) {
             server.setSoTimeout(5000);
             var done = new CountDownLatch(1);
@@ -47,17 +61,8 @@ final class WebSocketTest {
                 try (var socket = server.accept()) {
                     socket.setSoTimeout(5000);
                     var out = new DataOutputStream(socket.getOutputStream());
-                    upgrade(socket, out, negotiate);
-                    if (negotiate) {
-                        var hello = readHello(socket);
-                        assert hello.get("op").getAsString().equals("HELLO");
-                        assert hello.get("rid").getAsString().equals("1");
-                        assert hello.get("versions").toString().equals("[1]");
-                        assert hello.get("client").getAsString().equals("volts-java");
-                        if (token == null) assert !hello.has("token");
-                        else assert hello.get("token").getAsString().equals(token);
-                        peer.reply(out);
-                    }
+                    upgrade(socket, out, protocol, negotiate);
+                    if (negotiate) script.run(socket, out);
                     // An early EOF can race the client's processing of fragmented messages.
                     done.await(10, TimeUnit.SECONDS);
                 }
@@ -73,7 +78,7 @@ final class WebSocketTest {
         }
     }
 
-    private static void upgrade(Socket socket, DataOutputStream out, boolean negotiate) throws Exception {
+    private static void upgrade(Socket socket, DataOutputStream out, String expected, boolean negotiate) throws Exception {
         var reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), US_ASCII));
         assert "GET /v1/ws HTTP/1.1".equals(reader.readLine());
         String key = null;
@@ -82,7 +87,7 @@ final class WebSocketTest {
             String[] header = line.split(":", 2);
             if ("Sec-WebSocket-Key".equalsIgnoreCase(header[0])) key = header[1].trim();
             if ("Sec-WebSocket-Protocol".equalsIgnoreCase(header[0])) {
-                protocol = header[1].trim().equals("flux.json.v1");
+                protocol = header[1].trim().equals(expected);
             }
         }
         assert protocol && key != null;
@@ -90,25 +95,37 @@ final class WebSocketTest {
                 .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(US_ASCII));
         out.writeBytes("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                 + "Sec-WebSocket-Accept: " + Base64.getEncoder().encodeToString(accept) + "\r\n"
-                + (negotiate ? "Sec-WebSocket-Protocol: flux.json.v1\r\n" : "") + "\r\n");
+                + (negotiate ? "Sec-WebSocket-Protocol: " + expected + "\r\n" : "") + "\r\n");
     }
 
-    private static JsonObject readHello(Socket socket) throws IOException {
+    static JsonObject readControl(Socket socket) throws IOException {
+        return JsonParser.parseString(new String(readFrame(socket, 0x81), UTF_8)).getAsJsonObject();
+    }
+
+    static byte[] readFrame(Socket socket, int opcode) throws IOException {
         var in = new DataInputStream(socket.getInputStream());
-        assert in.readUnsignedByte() == 0x81;
+        assert in.readUnsignedByte() == opcode;
         int size = in.readUnsignedByte();
-        assert (size & 128) != 0 && (size & 127) < 126;
+        assert (size & 128) != 0 && (size & 127) < 127;
+        size &= 127;
+        if (size == 126) size = in.readUnsignedShort();
         var mask = in.readNBytes(4);
-        var data = in.readNBytes(size & 127);
+        var data = in.readNBytes(size);
         for (int i = 0; i < data.length; i++) data[i] ^= mask[i % 4];
-        return JsonParser.parseString(new String(data, UTF_8)).getAsJsonObject();
+        return data;
     }
 
-    private static void send(DataOutputStream out, int opcode, String body) throws IOException {
-        byte[] data = body.getBytes(UTF_8);
+    static void send(DataOutputStream out, int opcode, String body) throws IOException {
+        send(out, opcode, body.getBytes(UTF_8));
+    }
+
+    static void send(DataOutputStream out, int opcode, byte[] data) throws IOException {
         out.writeByte(opcode);
         if (data.length < 126) out.writeByte(data.length);
-        else {
+        else if (data.length < 65536) {
+            out.writeByte(126);
+            out.writeShort(data.length);
+        } else {
             out.writeByte(127);
             out.writeLong(data.length);
         }

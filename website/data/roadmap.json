@@ -131,13 +131,12 @@
         "title": "Pin checkout and establish ground truth",
         "track": "Foundation",
         "requires": [],
-        "status": "In progress",
+        "status": "Shipped, behind flag",
         "prs": [
           {
-            "number": 272,
-            "url": "https://github.com/etaubman/volts/pull/272",
-            "merged": false,
-            "note": "Roadmap work"
+            "number": 277,
+            "url": "https://github.com/etaubman/volts/pull/277",
+            "merged": true
           }
         ],
         "gates": 3
@@ -149,13 +148,12 @@
         "requires": [
           "P00"
         ],
-        "status": "In progress",
+        "status": "Shipped, behind flag",
         "prs": [
           {
-            "number": 272,
-            "url": "https://github.com/etaubman/volts/pull/272",
-            "merged": false,
-            "note": "Roadmap work"
+            "number": 277,
+            "url": "https://github.com/etaubman/volts/pull/277",
+            "merged": true
           }
         ],
         "gates": 3
@@ -168,8 +166,14 @@
           "P00",
           "P01"
         ],
-        "status": "Planned",
-        "prs": [],
+        "status": "Shipped, behind flag",
+        "prs": [
+          {
+            "number": 277,
+            "url": "https://github.com/etaubman/volts/pull/277",
+            "merged": true
+          }
+        ],
         "gates": 3
       }
     ],
@@ -281,6 +285,21 @@
         {
           "number": 296,
           "url": "https://github.com/etaubman/volts/pull/296",
+          "merged": true
+        },
+        {
+          "number": 297,
+          "url": "https://github.com/etaubman/volts/pull/297",
+          "merged": false
+        },
+        {
+          "number": 298,
+          "url": "https://github.com/etaubman/volts/pull/298",
+          "merged": false
+        },
+        {
+          "number": 299,
+          "url": "https://github.com/etaubman/volts/pull/299",
           "merged": false
         }
       ],
@@ -306,12 +325,12 @@
             "P01",
             "P02"
           ],
-          "status": "In progress",
+          "status": "Shipped, behind flag",
           "prs": [
             {
               "number": 296,
               "url": "https://github.com/etaubman/volts/pull/296",
-              "merged": false
+              "merged": true
             }
           ],
           "gates": 3
@@ -323,8 +342,14 @@
           "requires": [
             "P03"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 297,
+              "url": "https://github.com/etaubman/volts/pull/297",
+              "merged": true
+            }
+          ],
           "gates": 4
         },
         {
@@ -334,8 +359,14 @@
           "requires": [
             "P04"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 298,
+              "url": "https://github.com/etaubman/volts/pull/298",
+              "merged": false
+            }
+          ],
           "gates": 3
         },
         {
@@ -345,8 +376,14 @@
           "requires": [
             "P05"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 299,
+              "url": "https://github.com/etaubman/volts/pull/299",
+              "merged": false
+            }
+          ],
           "gates": 3
         }
       ]
@@ -358,8 +395,24 @@
       "track": "Desk Performance B",
       "direction": null,
       "phaseRange": "P07–P09",
-      "status": "Planned",
-      "prs": [],
+      "status": "Shipped, behind flag",
+      "prs": [
+        {
+          "number": 284,
+          "url": "https://github.com/etaubman/volts/pull/284",
+          "merged": true
+        },
+        {
+          "number": 290,
+          "url": "https://github.com/etaubman/volts/pull/290",
+          "merged": true
+        },
+        {
+          "number": 295,
+          "url": "https://github.com/etaubman/volts/pull/295",
+          "merged": true
+        }
+      ],
       "goal": "Deliver exact DX streams as soon as a complete generation is visible, with fairness and protected events preserved.",
       "how": "The engine publishes a complete per-generation change signal. Workers drain retained history on that signal. Fairness, cancellation and protected delivery stay in force.",
       "depends": [
@@ -382,8 +435,14 @@
             "P01",
             "P02"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 284,
+              "url": "https://github.com/etaubman/volts/pull/284",
+              "merged": true
+            }
+          ],
           "gates": 3
         },
         {
@@ -393,8 +452,14 @@
           "requires": [
             "P07"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 290,
+              "url": "https://github.com/etaubman/volts/pull/290",
+              "merged": true
+            }
+          ],
           "gates": 3
         },
         {
@@ -404,8 +469,14 @@
           "requires": [
             "P08"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 295,
+              "url": "https://github.com/etaubman/volts/pull/295",
+              "merged": true
+            }
+          ],
           "gates": 3
         }
       ]
@@ -422,14 +493,17 @@
         {
           "number": 285,
           "url": "https://github.com/etaubman/volts/pull/285",
-          "merged": true,
-          "note": "P10 latest-state protocol"
+          "merged": true
         },
         {
           "number": 287,
           "url": "https://github.com/etaubman/volts/pull/287",
-          "merged": false,
-          "note": "P11 live latest-state conflation"
+          "merged": false
+        },
+        {
+          "number": 289,
+          "url": "https://github.com/etaubman/volts/pull/289",
+          "merged": false
         }
       ],
       "goal": "Reduce serialization of intermediate replaceable quotes for opted-in viewport subscribers.",
@@ -460,8 +534,7 @@
             {
               "number": 285,
               "url": "https://github.com/etaubman/volts/pull/285",
-              "merged": true,
-              "note": "P10 latest-state protocol"
+              "merged": true
             }
           ],
           "gates": 3
@@ -479,8 +552,7 @@
             {
               "number": 287,
               "url": "https://github.com/etaubman/volts/pull/287",
-              "merged": false,
-              "note": "P11 live latest-state conflation"
+              "merged": false
             }
           ],
           "gates": 3
@@ -492,8 +564,14 @@
           "requires": [
             "P11"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 289,
+              "url": "https://github.com/etaubman/volts/pull/289",
+              "merged": false
+            }
+          ],
           "gates": 3
         },
         {
@@ -516,8 +594,24 @@
       "track": "Desk Performance D",
       "direction": null,
       "phaseRange": "P14–P16",
-      "status": "Planned",
-      "prs": [],
+      "status": "In progress",
+      "prs": [
+        {
+          "number": 286,
+          "url": "https://github.com/etaubman/volts/pull/286",
+          "merged": true
+        },
+        {
+          "number": 292,
+          "url": "https://github.com/etaubman/volts/pull/292",
+          "merged": false
+        },
+        {
+          "number": 294,
+          "url": "https://github.com/etaubman/volts/pull/294",
+          "merged": false
+        }
+      ],
       "goal": "Evaluate identical authorized live queries once, then deliver privately to each subscriber.",
       "how": "A shadow registry proves plan identity. Matching subscribers share the source cursor and ranked evaluator. Slow members stay isolated.",
       "depends": [
@@ -539,8 +633,14 @@
           "requires": [
             "P08"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 286,
+              "url": "https://github.com/etaubman/volts/pull/286",
+              "merged": true
+            }
+          ],
           "gates": 4
         },
         {
@@ -550,8 +650,14 @@
           "requires": [
             "P14"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 292,
+              "url": "https://github.com/etaubman/volts/pull/292",
+              "merged": true
+            }
+          ],
           "gates": 3
         },
         {
@@ -562,8 +668,14 @@
             "P09",
             "P15"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 294,
+              "url": "https://github.com/etaubman/volts/pull/294",
+              "merged": false
+            }
+          ],
           "gates": 3
         }
       ]
@@ -1415,7 +1527,48 @@
       "direction": null,
       "phaseRange": "F00–F13",
       "status": "In progress",
-      "prs": [],
+      "prs": [
+        {
+          "number": 279,
+          "url": "https://github.com/etaubman/volts/pull/279",
+          "merged": true
+        },
+        {
+          "number": 280,
+          "url": "https://github.com/etaubman/volts/pull/280",
+          "merged": true
+        },
+        {
+          "number": 282,
+          "url": "https://github.com/etaubman/volts/pull/282",
+          "merged": true
+        },
+        {
+          "number": 283,
+          "url": "https://github.com/etaubman/volts/pull/283",
+          "merged": true
+        },
+        {
+          "number": 303,
+          "url": "https://github.com/etaubman/volts/pull/303",
+          "merged": true
+        },
+        {
+          "number": 304,
+          "url": "https://github.com/etaubman/volts/pull/304",
+          "merged": true
+        },
+        {
+          "number": 305,
+          "url": "https://github.com/etaubman/volts/pull/305",
+          "merged": true
+        },
+        {
+          "number": 306,
+          "url": "https://github.com/etaubman/volts/pull/306",
+          "merged": false
+        }
+      ],
       "goal": "Ship a separate opt-in connector platform that moves data between providers and VOLTS.",
       "how": "F00 pins the baseline. Shared contracts, inbox, writer, reader and runtime follow. F12 is the first reference distribution. F13 qualifies the full adapter portfolio.",
       "depends": [],
@@ -1432,8 +1585,14 @@
           "title": "Pin the baseline and reconcile drift",
           "track": "Platform",
           "requires": [],
-          "status": "In progress",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 279,
+              "url": "https://github.com/etaubman/volts/pull/279",
+              "merged": true
+            }
+          ],
           "gates": 2
         },
         {
@@ -1443,8 +1602,14 @@
           "requires": [
             "F00"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 280,
+              "url": "https://github.com/etaubman/volts/pull/280",
+              "merged": true
+            }
+          ],
           "gates": 2
         },
         {
@@ -1454,8 +1619,14 @@
           "requires": [
             "F01"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 282,
+              "url": "https://github.com/etaubman/volts/pull/282",
+              "merged": true
+            }
+          ],
           "gates": 2
         },
         {
@@ -1465,8 +1636,14 @@
           "requires": [
             "F01"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 283,
+              "url": "https://github.com/etaubman/volts/pull/283",
+              "merged": true
+            }
+          ],
           "gates": 2
         },
         {
@@ -1476,8 +1653,14 @@
           "requires": [
             "F01"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 303,
+              "url": "https://github.com/etaubman/volts/pull/303",
+              "merged": true
+            }
+          ],
           "gates": 2
         },
         {
@@ -1487,8 +1670,14 @@
           "requires": [
             "F01"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 304,
+              "url": "https://github.com/etaubman/volts/pull/304",
+              "merged": true
+            }
+          ],
           "gates": 2
         },
         {
@@ -1501,8 +1690,14 @@
             "F04",
             "F05"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "Shipped, behind flag",
+          "prs": [
+            {
+              "number": 305,
+              "url": "https://github.com/etaubman/volts/pull/305",
+              "merged": true
+            }
+          ],
           "gates": 2
         },
         {
@@ -1512,8 +1707,14 @@
           "requires": [
             "F06"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 306,
+              "url": "https://github.com/etaubman/volts/pull/306",
+              "merged": false
+            }
+          ],
           "gates": 2
         },
         {

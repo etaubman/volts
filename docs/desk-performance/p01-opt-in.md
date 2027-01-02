@@ -16,19 +16,21 @@ Startup rejects `--dx-view-batches` or `--dx-share-plans` without `--dx-commit-w
 
 ## Negotiation matrix
 
-Declared capability is separate from per-request activation. In this revision no new Desk Performance capability is declared.
+Declared capability is separate from per-request activation. P04 advertises `dx_multi_topic_publish_v1` when `--multi-topic-publish` is on. Other new Desk Performance capabilities stay undeclared until their modes work.
 
 | HELLO | WELCOME |
 | --- | --- |
 | no offer | no `extensions` object |
 | new capability without `dx_extensions_v1` | no `extensions` object; legacy echo is not proof |
 | echo only | same as root missing |
-| root plus new capability name, switch on | `dx_view_batch_v1` is advertised after P11; other unimplemented Desk Performance capabilities stay omitted |
+| root plus `dx_multi_topic_publish_v1`, switch on | positive `extensions` entry, version 1 |
+| root plus `dx_view_batch_v1`, switch on with commit wake | positive `extensions` entry, version 1 |
+| root plus another new capability name, switch on | new capability omitted; mode is not implemented |
 | unknown version | omitted from `extensions` |
 | declined offer | omitted from `extensions` |
 | switch off | omitted even if the client offers the name |
 
-A request that sets `independentTopics: true` or `delivery: "latest"` returns `UNSUPPORTED_CAPABILITY` and does not apply the write or subscription. There is no hidden fallback.
+A request that sets `independentTopics: true` without a positive negotiation returns `UNSUPPORTED_CAPABILITY` and does not apply the write. After negotiation, P04 accepts the declaration on an eligible volatile publisher session. `delivery: "latest"` still returns `UNSUPPORTED_CAPABILITY`. There is no hidden fallback.
 
 ## Diagnostics and metrics
 

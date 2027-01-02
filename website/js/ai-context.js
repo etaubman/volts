@@ -152,7 +152,7 @@
   }
 
   function versionHeader() {
-    const version = document.querySelector('.brand-version')?.textContent?.trim() || 'v0.1.4';
+    const version = document.querySelector('.brand-version')?.textContent?.trim() || 'v0.2.0';
     return 'Volts developer guide · ' + version + '\n' + BASE;
   }
 

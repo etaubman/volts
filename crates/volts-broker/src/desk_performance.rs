@@ -90,6 +90,7 @@ impl DeskPerformanceConfig {
                 "viewBatchCapability": VIEW_BATCH,
             },
             "traceEnabled": trace_enabled(),
+            "publishGather": gather_snapshot(),
         })
     }
 }
@@ -99,6 +100,8 @@ impl DeskPerformanceConfig {
 pub struct DeskNegotiation {
     pub multi_topic: bool,
     pub view_batch: bool,
+    /// Set for the current PUBLISH when the client declared independent topics.
+    pub independent_request: bool,
 }
 
 impl DeskNegotiation {
@@ -111,9 +114,18 @@ impl DeskNegotiation {
     ) {
         // Advertise a capability only after that mode works. Switches may be on
         // for diagnostics, but WELCOME must not list an unimplemented mode.
-        self.multi_topic = false;
-        self.view_batch = false;
         let wants = |name: &str| offers.iter().any(|offer| offer == name);
+        if config.multi_topic_publish && wants(MULTI_TOPIC) {
+            self.multi_topic = true;
+            versions[MULTI_TOPIC] = json!({
+                "version": 1,
+                "requires": ["dx_extensions_v1"],
+                "activation": "independentTopics"
+            });
+        } else {
+            self.multi_topic = false;
+        }
+        self.view_batch = false;
         if root
             && config.dx_view_batches
             && config.dx_commit_wake
@@ -164,11 +176,7 @@ pub fn reject_new_mode(
                 "independentTopics requires dx_multi_topic_publish_v1",
             ));
         }
-        return Some(error(
-            rid,
-            "UNSUPPORTED",
-            "independent-topic publish is negotiated but not active in this revision",
-        ));
+        return None;
     }
     if latest_requested(req) {
         if op != "SUBSCRIBE_QUERY" {
@@ -238,6 +246,73 @@ pub fn reject_new_mode(
 
 fn error(rid: &str, code: &str, message: &str) -> Value {
     json!({"op":"ERROR","rid":rid,"code":code,"retryable":false,"message":message})
+}
+
+static GATHER_READY: AtomicU64 = AtomicU64::new(0);
+static GATHER_TOPICS: AtomicU64 = AtomicU64::new(0);
+static GATHER_RUNS: AtomicU64 = AtomicU64::new(0);
+static GATHER_REPEATS: AtomicU64 = AtomicU64::new(0);
+
+/// Per-broker gather counters. Tests read these through diagnostics.
+#[derive(Debug, Default)]
+pub struct GatherStats {
+    pub ready_items: AtomicU64,
+    pub unique_topics: AtomicU64,
+    pub owner_runs: AtomicU64,
+    pub same_topic_repeats: AtomicU64,
+}
+
+impl GatherStats {
+    pub fn record(&self, counters: &crate::publish_stage::GatherCounters) {
+        self.ready_items
+            .fetch_add(counters.ready_items, Ordering::Relaxed);
+        self.unique_topics
+            .store(counters.unique_topics, Ordering::Relaxed);
+        self.owner_runs
+            .fetch_add(counters.owner_runs, Ordering::Relaxed);
+        self.same_topic_repeats
+            .fetch_add(counters.same_topic_repeats, Ordering::Relaxed);
+    }
+
+    pub fn snapshot(&self) -> Value {
+        json!({
+            "readyItems": self.ready_items.load(Ordering::Relaxed),
+            "uniqueTopics": self.unique_topics.load(Ordering::Relaxed),
+            "ownerRuns": self.owner_runs.load(Ordering::Relaxed),
+            "sameTopicRepeats": self.same_topic_repeats.load(Ordering::Relaxed),
+        })
+    }
+
+    pub fn reset(&self) {
+        self.ready_items.store(0, Ordering::Relaxed);
+        self.unique_topics.store(0, Ordering::Relaxed);
+        self.owner_runs.store(0, Ordering::Relaxed);
+        self.same_topic_repeats.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Record one completed independent-topic gather for diagnostics and tests.
+pub fn record_gather(counters: crate::publish_stage::GatherCounters) {
+    GATHER_READY.fetch_add(counters.ready_items, Ordering::Relaxed);
+    GATHER_TOPICS.store(counters.unique_topics, Ordering::Relaxed);
+    GATHER_RUNS.fetch_add(counters.owner_runs, Ordering::Relaxed);
+    GATHER_REPEATS.fetch_add(counters.same_topic_repeats, Ordering::Relaxed);
+}
+
+pub fn gather_snapshot() -> Value {
+    json!({
+        "readyItems": GATHER_READY.load(Ordering::Relaxed),
+        "uniqueTopics": GATHER_TOPICS.load(Ordering::Relaxed),
+        "ownerRuns": GATHER_RUNS.load(Ordering::Relaxed),
+        "sameTopicRepeats": GATHER_REPEATS.load(Ordering::Relaxed),
+    })
+}
+
+pub fn reset_gather_for_test() {
+    GATHER_READY.store(0, Ordering::Relaxed);
+    GATHER_TOPICS.store(0, Ordering::Relaxed);
+    GATHER_RUNS.store(0, Ordering::Relaxed);
+    GATHER_REPEATS.store(0, Ordering::Relaxed);
 }
 
 static TRACE_ON: AtomicBool = AtomicBool::new(false);
@@ -456,9 +531,9 @@ mod tests {
             &config,
             true,
         );
-        assert!(!negotiated.multi_topic);
+        assert!(negotiated.multi_topic);
         assert!(negotiated.view_batch);
-        assert!(versions.get(MULTI_TOPIC).is_none());
+        assert_eq!(versions[MULTI_TOPIC]["version"], 1);
         assert_eq!(versions[VIEW_BATCH]["version"], 1);
     }
 

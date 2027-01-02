@@ -90,9 +90,11 @@ async def send(ws, command):
     return len(body)
 
 
-async def frame(ws, counters):
+async def frame(ws, counters, trace=None):
     while True:
         raw = await ws.recv()
+        if trace is not None:
+            trace.received = clock()
         counters["rxBytes"] += len(raw)
         result = json.loads(raw)
         if result["op"] != "HEARTBEAT":
@@ -151,6 +153,10 @@ class Screen:
         self.last_paint = 0
         self.latest = {}
         self.peak = 0
+        self.trace = None
+        if hasattr(run.args, "measure"):
+            from desk_measure import Reader
+            self.trace = Reader(index)
 
     async def read(self, lifetime):
         async with self.run.slots:
@@ -188,10 +194,14 @@ class Screen:
             self.events["stale"] += 1
             t = clock()
             await self.ws.close()
+            if self.trace:
+                self.trace.resume = clock()
             async with connect(self.run.url, self.token, self.events) as ws:
                 self.ws = ws
                 await self.open_views(ws)
                 self.repair.append(clock() - t)
+                if self.trace:
+                    self.trace.repaired = clock()
                 self.events["reconnected"] += 1
                 await self.drive(ws)
         else:
@@ -227,7 +237,7 @@ class Screen:
         )
         async with asyncio.timeout(15):
             while not self.live or len(self.epochs) != 2:
-                await self.apply(await frame(ws, self.events))
+                await self.apply(await frame(ws, self.events, self.trace))
         self.first.set()
 
     def authorized(self, data):
@@ -295,6 +305,8 @@ class Screen:
                 self.authorized(doc)
                 check(row["key"] == key(doc["symbol"]), "symbol mismatch")
                 self.staged[row["key"]] = (doc["seq"], int(doc["sent"]))
+                if self.trace:
+                    self.trace.pending[row["key"]] = self.trace.received
                 self.events["rows"] += 1
         elif op == "REMOVE":
             self.staged.pop(msg["key"])
@@ -309,6 +321,8 @@ class Screen:
             check(set(self.staged) == self.run.expected[self.offset], "rank drift")
             self.rows = self.staged
             self.head = int(msg["cut"]["offset"])
+            if self.trace:
+                self.trace.commit(self.rows, self.head, SYMBOLS, clock())
             self.live = True
             self.peak = max(self.peak, len(self.rows))
             # Painting runs on the shared display clock, even with no new input.
@@ -319,6 +333,9 @@ class Screen:
         now = clock()
         check(self.live, "displayed stale data")
         self.events["paints"] += 1
+        if self.trace:
+            self.trace.paint(now, self.offset, self.head, self.run.visible[self.offset],
+                             self.rows, self.latest)
         for ticker in self.run.visible[self.offset]:
             value = self.rows[ticker]
             if value[0] and self.latest.get(ticker) != value:
@@ -329,8 +346,12 @@ class Screen:
     async def drive(self, ws):
         while True:
             if self.slow:
-                await asyncio.sleep(0.02)
-            await self.apply(await frame(ws, self.events))
+                if getattr(self.run.args, "measure", None) == "D2":
+                    await asyncio.sleep(min(1, self.run.args.seconds / 2))
+                    self.slow = False
+                else:
+                    await asyncio.sleep(0.02)
+            await self.apply(await frame(ws, self.events, self.trace))
 
     async def connect_and_run(self):
         async with AsyncExitStack() as lifetime:
@@ -356,6 +377,7 @@ class Workload:
         ]
         self.stats = Counter()
         self.times = {"fills": [], "quotes": []}
+        self.quote_acks = []
         self.totals = {"fills": [0] * BOOKS, "quotes": [0] * BOOKS}
         self.peak_rss = 0
         self.status = "incomplete"
@@ -377,8 +399,14 @@ class Workload:
             for app in rng.sample(self.apps, round(args.users * percent / 100)):
                 setattr(app, name, True)
         self.movers = rng.sample(self.apps, round(args.users * 0.02))
+        for app in self.apps:
+            if getattr(args, "measure", None) in ("D1", "D4"):
+                app.slow = False
+            app.impaired = app.slow
 
     def delay(self, app):
+        if getattr(self.args, "measure", None) == "D4":
+            return self.args.seconds / 2
         return 0.15 + (app.user * 31 % 100) / 100 * min(self.args.seconds * 0.75, 59)
 
     async def edit(self):
@@ -450,6 +478,8 @@ class Workload:
                     "receipt offset",
                 )
                 if not seed:
+                    if lane == "quotes" and hasattr(self.args, "measure"):
+                        self.quote_acks.append(clock())
                     self.stats[lane + "Ack"] += 1
                     self.times[lane].append(clock() - sent_at.pop(n))
                     credit.release()
@@ -487,9 +517,12 @@ class Workload:
                     self.stats[lane + "Sent"] += 1
                     total[desk] = seq
             if not seed:
-                self.stats[lane + "Ingress"] = round(
-                    count / max((clock() - self.start) / 1e9, self.args.seconds)
-                )
+                elapsed = max(clock() - self.start, self.args.seconds * 10**9)
+                if hasattr(self.args, "measure"):
+                    self.stats[lane + "ElapsedNs"] = elapsed
+                    self.stats[lane + "Ingress"] = count * 10**9 / elapsed
+                else:
+                    self.stats[lane + "Ingress"] = round(count / (elapsed / 1e9))
 
     def current(self, a):
         if not a.live or a.pending or a.seen != self.totals["fills"][a.desk]:
@@ -523,8 +556,18 @@ class Workload:
             group.create_task(self.edit())
             self.totals = await asyncio.to_thread(pipe.recv)
             async with asyncio.timeout(30):
-                while clock() < self.end or not all(self.current(a) for a in self.apps):
-                    await asyncio.sleep(0.05)
+                if hasattr(self.args, "measure"):
+                    remaining = set(self.apps)
+                    while remaining:
+                        for a in list(remaining):
+                            if clock() >= self.end and self.current(a):
+                                a.trace.drained = clock()
+                                remaining.remove(a)
+                        if remaining:
+                            await asyncio.sleep(0.05)
+                else:
+                    while clock() < self.end or not all(self.current(a) for a in self.apps):
+                        await asyncio.sleep(0.05)
                 for a in self.apps:
                     a.paint()
                 self.matched = len(self.apps)
@@ -652,13 +695,13 @@ class Workload:
             self.movers
         ):
             failures.append("incomplete viewport or filter burst")
-        if not display or display["p99Ms"] > 500:
+        if not hasattr(self.args, "measure") and (not display or display["p99Ms"] > 500):
             failures.append("display freshness")
         if counts["frames"]:
             counts["peakViewRows"] = max(d["peak"] for d in self.receiver_stats)
             if counts["peakViewRows"] != WIDTH:
                 failures.append("viewport retention budget")
-        return {
+        report = {
             "utc": datetime.now(timezone.utc).isoformat(),
             "os": platform.platform(),
             "brokerSha256": hashlib.sha256(self.binary.read_bytes()).hexdigest(),
@@ -683,6 +726,16 @@ class Workload:
             "failures": failures,
             "result": "failed" if failures else "screen-only",
         }
+        if hasattr(self.args, "measure") and hasattr(self, "start"):
+            from desk_measure import summarize
+            report["measurement"] = summarize(
+                self, BOOKS, SYMBOLS, EXTRA, VISIBLE
+            )
+            changed = report["measurement"]["changed"]
+            if not changed["samples"] or changed["p99Ns"] > 500_000_000:
+                failures.append("display freshness")
+                report["result"] = "failed"
+        return report
 
 
 def errors(problem):
@@ -721,6 +774,10 @@ def reader_main(args, binary, url, credentials, shard, pipe):
         )
         for name in ("display", "latency", "repair"):
             answer[name] = [v for a in load.apps for v in getattr(a, name)]
+        if hasattr(args, "measure"):
+            answer["readers"] = [
+                a.trace.record(a.impaired, a.rejoin) for a in load.apps
+            ]
         pipe.send(answer)
         pipe.close()
 
@@ -743,6 +800,8 @@ def run():
     parser.add_argument("--market", type=int, default=50000)
     parser.add_argument("--max-mib", type=int, default=3072)
     parser.add_argument("--binary", required=True)
+    parser.add_argument("--measure", choices=["D1", "D2", "D3", "D4"],
+                        default=argparse.SUPPRESS, help="Record diagnostics for this scenario")
     args = parser.parse_args()
     if (
         not 1 <= args.seconds <= 300

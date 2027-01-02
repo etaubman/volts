@@ -2,7 +2,7 @@
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for product v0.1.4 (35804e91) and the current guide checkout, published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for Volts on main, released as v0.2.0. The previous product tag is v0.1.4 (35804e91). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
@@ -16,7 +16,7 @@ This is the developer guide for product v0.1.4 (35804e91) and the current guide 
 - [What is Volts?](https://volts.ethantaubman.com/#home): Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.
 - [Install and run](https://volts.ethantaubman.com/#quickstart): Run one temporary-broker example, then keep a broker only if you need to inspect the result.
 - [Publish and subscribe](https://volts.ethantaubman.com/#first-reading): Publish one document, subscribe with a filter, then match the live update to the ACK.
-- [What's new](https://volts.ethantaubman.com/#whats-new): Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.
+- [What's new](https://volts.ethantaubman.com/#whats-new): Changes in v0.2.0 since tag v0.1.4. The changelog has the release notes.
 - [When to use Volts](https://volts.ethantaubman.com/#why-volts): Use Volts when a client needs the current keyed document and later changes on one subscription.
 - [Inspect frames locally](https://volts.ethantaubman.com/#lab): Step through HELLO, PUBLISH, SUBSCRIBE and FILTER_EXIT frames in the browser. This page does not connect to a broker.
 - [Data model](https://volts.ethantaubman.com/#concepts): A topic stores the latest JSON document for each key. A subscription can snapshot matching rows, then receive later changes.

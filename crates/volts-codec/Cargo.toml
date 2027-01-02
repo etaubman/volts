@@ -1,0 +1,19 @@
+[package]
+name = "volts-codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Operator-compiled native business codecs and exact typed views"
+publish = false
+
+[dependencies]
+volts-schema = { path = "../volts-schema" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+prost = "0.13"
+volts-instrument = { path = "../volts-instrument" }
+volts-policy = { path = "../volts-policy" }
+libc = "0.2"

@@ -1,0 +1,43 @@
+{
+  "profile": "volts.sbe.v1",
+  "manifest": "quote.yaml",
+  "source": "quote.xml",
+  "mappingVersion": 1,
+  "schemaId": 71,
+  "templateId": 1,
+  "version": 0,
+  "blockLength": 32,
+  "byteOrder": "littleEndian",
+  "fields": [
+    {
+      "id": 1,
+      "name": "symbol",
+      "offset": 0,
+      "width": 8,
+      "domain": "1..8 printable ASCII; zero suffix only"
+    },
+    {
+      "id": 2,
+      "name": "bid",
+      "offset": 8,
+      "width": 8,
+      "scale": 6,
+      "precision": 18
+    },
+    {
+      "id": 3,
+      "name": "ask",
+      "offset": 16,
+      "width": 8,
+      "scale": 6,
+      "precision": 18
+    },
+    {
+      "id": 4,
+      "name": "eventTime",
+      "offset": 24,
+      "width": 8,
+      "domain": "signed i64 excluding -9223372036854775808"
+    }
+  ]
+}

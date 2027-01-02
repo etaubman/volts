@@ -257,11 +257,111 @@ impl CompletionSink {
     }
 }
 
-/// Per-session serial overlay used by the default publish run.
+/// Counters for one gather turn. Zero denominators stay zero.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GatherCounters {
+    pub ready_items: u64,
+    pub unique_topics: u64,
+    pub owner_runs: u64,
+    pub same_topic_repeats: u64,
+    pub staged_bytes: u64,
+}
+
+type ReadyRuns = Vec<(Arc<str>, Vec<u64>)>;
+
+/// One topic bucket of already-available independent publishes.
 #[derive(Debug, Default)]
+pub struct TopicBucket {
+    pub topic: Option<Arc<str>>,
+    pub ordinals: Vec<u64>,
+}
+
+/// Serial multi-topic gather used after a session opts in.
+#[derive(Debug, Default)]
+pub struct TopicGather {
+    pub active: bool,
+    pub buckets: Vec<TopicBucket>,
+    pub first_ready: Vec<usize>,
+    pub counters: GatherCounters,
+}
+
+impl TopicGather {
+    pub fn is_empty(&self) -> bool {
+        self.buckets.iter().all(|bucket| bucket.ordinals.is_empty())
+    }
+
+    pub fn live_slots(&self) -> usize {
+        self.buckets
+            .iter()
+            .map(|bucket| bucket.ordinals.len())
+            .sum()
+    }
+
+    fn bucket_index(&self, topic: &str) -> Option<usize> {
+        self.buckets
+            .iter()
+            .position(|bucket| bucket.topic.as_deref() == Some(topic))
+    }
+
+    /// Stage one prepared ordinal. Returns false when the gather is full.
+    pub fn stage(&mut self, topic: Arc<str>, ordinal: u64, bytes: usize) -> bool {
+        if self.live_slots() >= MAX_RESULT_SLOTS {
+            return false;
+        }
+        if self.buckets.len() >= MAX_TOPIC_BUCKETS && self.bucket_index(&topic).is_none() {
+            return false;
+        }
+        let idx = if let Some(idx) = self.bucket_index(&topic) {
+            if !self.buckets[idx].ordinals.is_empty() {
+                self.counters.same_topic_repeats =
+                    self.counters.same_topic_repeats.saturating_add(1);
+            }
+            idx
+        } else {
+            let idx = self.buckets.len();
+            self.buckets.push(TopicBucket {
+                topic: Some(topic),
+                ordinals: Vec::new(),
+            });
+            self.first_ready.push(idx);
+            idx
+        };
+        self.buckets[idx].ordinals.push(ordinal);
+        self.counters.ready_items = self.counters.ready_items.saturating_add(1);
+        self.counters.unique_topics = self.first_ready.len() as u64;
+        self.counters.staged_bytes = self.counters.staged_bytes.saturating_add(bytes as u64);
+        true
+    }
+
+    /// Return only the work performed by this drain. The broker accumulates
+    /// these counts across turns, so reusing a gather must start at zero.
+    pub fn take_ready_runs(&mut self) -> (ReadyRuns, GatherCounters) {
+        let mut runs = Vec::new();
+        for idx in self.first_ready.drain(..) {
+            let bucket = &mut self.buckets[idx];
+            if bucket.ordinals.is_empty() {
+                continue;
+            }
+            let topic = bucket.topic.clone().unwrap_or_else(|| Arc::from(""));
+            let ordinals = std::mem::take(&mut bucket.ordinals);
+            self.counters.owner_runs = self.counters.owner_runs.saturating_add(1);
+            runs.push((topic, ordinals));
+        }
+        self.buckets.clear();
+        (runs, std::mem::take(&mut self.counters))
+    }
+}
+
+/// Per-session serial overlay used by the default publish run.
+#[derive(Default)]
 pub struct SessionPublishStage {
     pub sink: CompletionSink,
     pub run_ordinals: Vec<u64>,
+    pub independent: bool,
+    pub gather: TopicGather,
+    pub held_writes: Vec<(u64, crate::server::QueuedWrite)>,
+    pub deferred_results: Vec<WriteResult>,
+    pub hold_replies: bool,
 }
 
 impl SessionPublishStage {
@@ -323,6 +423,30 @@ impl SessionPublishStage {
     pub fn mark_unknown(&mut self) {
         self.sink.mark_unknown();
         self.run_ordinals.clear();
+        self.gather = TopicGather::default();
+        self.held_writes.clear();
+        self.deferred_results.clear();
+        self.hold_replies = false;
+    }
+
+    pub fn hold_write(&mut self, write: crate::server::QueuedWrite) {
+        if let Some(ordinal) = self.run_ordinals.last().copied() {
+            self.held_writes.push((ordinal, write));
+        }
+    }
+
+    pub fn take_held_run(&mut self, ordinals: &[u64]) -> Vec<crate::server::QueuedWriteSlot> {
+        let mut jobs = Vec::with_capacity(ordinals.len());
+        for ordinal in ordinals {
+            if let Some(pos) = self
+                .held_writes
+                .iter()
+                .position(|(held, _)| held == ordinal)
+            {
+                jobs.push(Some(self.held_writes.remove(pos).1));
+            }
+        }
+        jobs
     }
 }
 
@@ -437,5 +561,32 @@ mod tests {
         assert!(results_match_rids(["a", "b"], &results));
         assert!(!results_match_rids(["b", "a"], &results));
         assert!(!results_match_rids(["a"], &results));
+    }
+}
+
+#[test]
+fn ready_runs_count_only_the_current_turn() {
+    for (turn_size, expected_runs) in [(128, 40), (64, 80), (32, 128)] {
+        let mut gather = TopicGather::default();
+        let mut total = 0;
+        for start in (0..128).step_by(turn_size) {
+            for n in start..start + turn_size {
+                assert!(gather.stage(format!("t{}", n % 40).into(), n as u64, 7));
+            }
+            let (runs, counts) = gather.take_ready_runs();
+            assert_eq!(counts.ready_items, turn_size as u64);
+            assert_eq!(counts.staged_bytes, counts.ready_items * 7);
+            assert_eq!(counts.owner_runs, runs.len() as u64);
+            assert_eq!(counts.unique_topics, counts.owner_runs);
+            assert_eq!(
+                counts.same_topic_repeats + counts.owner_runs,
+                counts.ready_items
+            );
+            total += runs.len();
+            let (empty, zero) = gather.take_ready_runs();
+            assert!(empty.is_empty());
+            assert_eq!(zero, GatherCounters::default());
+        }
+        assert_eq!(total, expected_runs);
     }
 }

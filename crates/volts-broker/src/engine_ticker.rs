@@ -48,6 +48,7 @@ async fn tick_engine(engine: SharedEngine) {
 
 /// Start the single broker-wide deadline ticker.
 pub fn spawn(topics: Arc<TopicRegistry>) {
+    let topics = Arc::downgrade(&topics);
     tokio::spawn(async move {
         let mut ticking: HashMap<usize, tokio::task::JoinHandle<()>> = HashMap::new();
         let mut last_sweep = Instant::now();
@@ -65,6 +66,9 @@ pub fn spawn(topics: Arc<TopicRegistry>) {
             ticking.retain(|_, task| !task.is_finished());
             earliest = None;
 
+            let Some(topics) = topics.upgrade() else {
+                return;
+            };
             for engine in topics.all_engines().await {
                 let id = Arc::as_ptr(&engine) as usize;
                 let Ok(eng) = engine.try_read() else {

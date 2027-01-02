@@ -1,0 +1,8 @@
+cargo test --manifest-path connect/Cargo.toml -p connect-runtime --locked
+F06-C01 2x admitted load stays inside the 64-record and 16 KiB bounds
+a stuck sink leaves 8 queued records while the healthy lane applies 8
+restart reports only settled ordinal 1 and leaves ordinal 2 unresolved
+F06-C02 10000 events with ordinal 5000 delayed keep the prefix at 4999 until that ordinal is released
+a stale epoch cannot write after handoff
+fan-out prefix stays 0 until both legs settle
+reader rows stay off the fixture sink until SNAPSHOT_END

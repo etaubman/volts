@@ -1,0 +1,64 @@
+{
+  "profileVersion": 1,
+  "subprotocol": "volts.sbe.v1",
+  "webSocketPath": "/v1/ws",
+  "capabilities": ["dx_extensions_v1", "sbe_fixed_v1"],
+  "welcomeExtension": "sbe_fixed_v1",
+  "strictReceipt": {"capability":"strict_receipt","floor":"DURABLE"},
+  "controlEncoding": "JSON UTF-8",
+  "binding": {
+    "access": ["read", "write"],
+    "requiredDigests": ["manifestHash", "layoutHash"],
+    "partition": 0,
+    "subscriptionBarrier": "SUB_BOUND"
+  },
+  "header": {
+    "fieldsFrom": "profile.json#/header/fields",
+    "byteOrder": "bigEndian",
+    "major": 1,
+    "flags": 0,
+    "messagesPerBinaryFrame": 1
+  },
+  "limits": {
+    "frameBytes": 1048576,
+    "bodyBytes": 262144,
+    "extensionBytes": 4096,
+    "tlvCount": 16,
+    "keyBytes": 256,
+    "producerBytes": 128
+  },
+  "extensions": {
+    "prefix": ["type:u16", "length:u16"],
+    "requiredMask": 32768,
+    "singleRequiredType": 32769,
+    "metadata": [
+      ["kind", "u8", 0], ["receipt", "u8", 1], ["reason", "u8", 2],
+      ["options", "u8", 3], ["keyLength", "u16", 4], ["key", "utf8", 6]
+    ]
+  },
+  "publish": {
+    "command": 10,
+    "correlation": "rid",
+    "constants": {"subHandle": 0, "sourceOffset": 0, "ingestNs": 0, "reason": 0},
+    "kinds": {"replace": 1, "delete": 2},
+    "receipt": {"default": 0, "DURABLE": 1},
+    "orderedOptions": [
+      {"mask": 1, "fields": ["expectedVersion:u64"]},
+      {"mask": 2, "fields": ["producerLength:u16", "producerId:utf8", "producerSeq:u64"]}
+    ]
+  },
+  "delivery": {
+    "command": 20,
+    "constants": {"correlation": 0, "receipt": 0, "options": 0},
+    "kinds": {"snapshot": 3, "upsert": 4, "remove": 5},
+    "reasons": {"none": 0, "delete": 1, "filterExit": 2},
+    "trailerAfterKey": ["epoch:u32", "dseq:u64", "previousVersion:u64"]
+  },
+  "body": {
+    "byteOrder": "littleEndian",
+    "header": ["blockLength:u16", "templateId:u16", "schemaId:u16", "version:u16"],
+    "absentForKinds": [2, 5],
+    "exampleSchema": "provisional/quote.xml",
+    "exampleLayout": "aapl.layout.json"
+  }
+}

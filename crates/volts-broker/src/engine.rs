@@ -923,17 +923,48 @@ struct StagedCommit {
     expiration: Option<Duration>,
 }
 
+#[derive(Debug)]
+enum Input {
+    Json(StateMutation),
+    #[cfg(feature = "native-codecs")]
+    Native(crate::native::Write, tokio::sync::OwnedRwLockReadGuard<()>),
+}
+
+impl Input {
+    fn key(&self) -> Option<&str> {
+        match self {
+            Self::Json(m) => m.key(),
+            #[cfg(feature = "native-codecs")]
+            Self::Native(n, _) => Some(&n.key),
+        }
+    }
+}
+
 /// A client write checked and shaped before the topic is locked for it.
 #[derive(Debug)]
 pub struct PreparedWrite {
     pub(crate) if_absent: bool,
-    mutation: StateMutation,
+    mutation: Input,
     data: Option<Value>,
     expiration: Option<Duration>,
     encoded: Option<EncodedReplace>,
 }
 
 impl PreparedWrite {
+    #[cfg(feature = "native-codecs")]
+    pub(crate) fn native(
+        write: crate::native::Write,
+        admission: tokio::sync::OwnedRwLockReadGuard<()>,
+    ) -> Self {
+        Self {
+            mutation: Input::Native(write, admission),
+            data: None,
+            expiration: None,
+            encoded: None,
+            if_absent: false,
+        }
+    }
+
     /// `expiration` is the per-message SOW expiration.
     pub fn publish(
         key: String,
@@ -970,7 +1001,7 @@ impl PreparedWrite {
             }
         };
         Ok(Self {
-            mutation,
+            mutation: Input::Json(mutation),
             data,
             expiration,
             encoded: None,
@@ -998,7 +1029,7 @@ impl PreparedWrite {
             },
         };
         Self {
-            mutation,
+            mutation: Input::Json(mutation),
             data: None,
             expiration: None,
             encoded: None,
@@ -1013,8 +1044,8 @@ impl PreparedWrite {
             return 0;
         }
         let row = match &self.mutation {
-            StateMutation::Replace(row) => row,
-            StateMutation::ReplaceIf { row, .. } => row,
+            Input::Json(StateMutation::Replace(row)) => row,
+            Input::Json(StateMutation::ReplaceIf { row, .. }) => row,
             _ => return 0,
         };
         let Some(Value::Object(body)) = self.data.as_ref() else {
@@ -1066,7 +1097,7 @@ impl PreparedWrite {
         if self.if_absent {
             return 0;
         }
-        let StateMutation::Replace(row) = &self.mutation else {
+        let Input::Json(StateMutation::Replace(row)) = &self.mutation else {
             return 0;
         };
         if self.encoded.is_some() || !matches!(self.data, Some(Value::Object(_))) {
@@ -1089,8 +1120,8 @@ impl PreparedWrite {
 
     pub(crate) fn i5_may_speculate(&self) -> bool {
         let row = match &self.mutation {
-            StateMutation::Replace(row) => row,
-            StateMutation::ReplaceIf { row, .. } => row,
+            Input::Json(StateMutation::Replace(row)) => row,
+            Input::Json(StateMutation::ReplaceIf { row, .. }) => row,
             _ => return false,
         };
         let Some(Value::Object(body)) = self.data.as_ref() else {
@@ -1735,6 +1766,8 @@ struct SubSlot {
 /// and drive the returned [`SnapshotScan`] in steps. Release the lock between
 /// steps and before rendering frames or waiting for network I/O.
 pub struct Engine {
+    #[cfg(feature = "native-codecs")]
+    pub(crate) native: Option<Box<crate::native::Owner>>,
     pub state: OracleState,
     pub generation: String,
     pub topic_name: String,
@@ -1894,6 +1927,8 @@ impl Engine {
         quote_ring_capacity: usize,
     ) -> Self {
         Self {
+            #[cfg(feature = "native-codecs")]
+            native: None,
             state: OracleState::from_store(volts_model::OwnerStore::default().without_history()),
             generation,
             topic_name,
@@ -2351,6 +2386,10 @@ impl Engine {
 
     /// Records currently in the SOW.
     pub fn sow_len(&self) -> usize {
+        #[cfg(feature = "native-codecs")]
+        if let Some(owner) = self.native.as_ref() {
+            return owner.rows.len();
+        }
         self.state.primary_key_count()
     }
 
@@ -2946,6 +2985,10 @@ impl Engine {
 
     /// Latest commit on this topic, including changes hidden by a subscriber’s filter.
     pub fn committed_offset(&self) -> u64 {
+        #[cfg(feature = "native-codecs")]
+        if let Some(owner) = self.native.as_ref() {
+            return owner.head;
+        }
         self.state.committed_offset()
     }
 
@@ -4280,6 +4323,8 @@ impl Engine {
                         true
                     })
                     .unwrap_or(false);
+                #[cfg(feature = "route-counters")]
+                volts_storage::routes::DIRECT_REPLAY.record(used_direct);
                 if used_direct {
                     if budget == 0 {
                         break cursor.items.is_empty()
@@ -4484,12 +4529,27 @@ impl Engine {
         producer: Producer<'_>,
         retired: Option<&mut RetiredValues>,
     ) -> Result<Ack, VoltsError> {
+        #[cfg(not(feature = "native-codecs"))]
+        let Input::Json(mutation) = write.mutation;
+        #[cfg(feature = "native-codecs")]
+        let mutation = match (write.mutation, &mut self.native) {
+            (Input::Json(mutation), None) => mutation,
+            (Input::Native(input, _admission), Some(owner)) if !self.follower => {
+                return owner.commit(input, producer, &self.counters);
+            }
+            _ => {
+                return Err(VoltsError::coded(
+                    ErrorCode::Unsupported,
+                    "topic binding mismatch",
+                    false,
+                ))
+            }
+        };
         let offset = self.state.committed_offset() + 1;
-        let producer_prep =
-            producer.map(|_| volts_storage::PreparedProducerWrite::new(&write.mutation));
+        let producer_prep = producer.map(|_| volts_storage::PreparedProducerWrite::new(&mutation));
         self.commit_mutation(
             offset,
-            write.mutation,
+            mutation,
             write.data,
             write.expiration,
             producer,
@@ -5230,6 +5290,8 @@ impl Engine {
             return;
         }
         let direct_live_only = self.resolve_direct_live_only_slot(prepared, new_doc);
+        #[cfg(feature = "route-counters")]
+        volts_storage::routes::DIRECT_DELIVERY.record(direct_live_only.is_some());
         if let (Some(idx), Some(doc)) = (direct_live_only, new_doc) {
             if self.shared_fanout.skip_idle_flush() {
                 let slot = self.slots[idx].as_mut().expect("resolved subscription");
