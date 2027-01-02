@@ -2,4 +2,8 @@
 # The Rust launcher owns the listening socket and exits with the example.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${1:-} == --check ]]; then
+  shift
+  exec bash examples/preflight.sh "$@"
+fi
 exec cargo run --locked --quiet -p volts-broker --example sdk -- "$@"
