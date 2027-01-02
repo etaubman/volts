@@ -144,20 +144,106 @@ fn multi_publisher_views_and_ramp_max_are_lossless() {
         ])
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let report: Value =
-        serde_json::from_slice(&fs::read(dir.path().join("results.json")).unwrap()).unwrap();
-    assert_eq!(report["casesPassed"], report["casesRun"]);
-    for case in report["cases"].as_array().unwrap() {
-        assert_eq!(case["passed"], true);
-        assert_eq!(case["drops"].as_u64().unwrap(), 0);
-        assert_eq!(case["gaps"].as_u64().unwrap_or(0), 0);
-        assert_eq!(case["errors"].as_u64().unwrap(), 0);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let report: Value = serde_json::from_slice(
+        &fs::read(dir.path().join("results.json")).unwrap_or_else(|e| panic!("{e}: {stderr}")),
+    )
+    .unwrap();
+    let cases = report["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 2, "{stderr}");
+    let case = |id: &str| cases.iter().find(|c| c["id"] == id).unwrap();
+    assert_eq!(case("views.join.churn")["passed"], true, "{stderr}");
+    let ramp = case("ramp.volatile.1sub");
+
+    // The CLI scores only the winning step. Check the actual quick profile,
+    // including max, even when a lower rate wins the latency benchmark.
+    let steps = report["legacy"]["ramp"][0]["steps"].as_array().unwrap();
+    // The driver skips subsequent paced steps below 60% ingress, but
+    // must always exercise the transition from paced to unthrottled.
+    let rates: &[f64] = if steps[0]["achieved_in"].as_f64().unwrap() < 600.0 {
+        &[1000.0, 0.0]
+    } else {
+        &[1000.0, 10000.0, 0.0]
+    };
+    assert_eq!(steps.len(), rates.len(), "{stderr}");
+    let mut qualified = false;
+    let mut timing = Vec::new();
+    let mut unsent = Vec::new();
+    for (index, (step, &rate)) in steps.iter().zip(rates).enumerate() {
+        assert_eq!(step["offered_rate"].as_f64(), Some(rate));
+        let published = step["published"].as_u64().unwrap();
+        assert!(published > 0, "{step}");
+        let audit = &step["receiptAudit"];
+        assert_eq!(audit["applied"], published, "{step}");
+        for field in [
+            "written",
+            "durable",
+            "duplicateId",
+            "invalidId",
+            "malformed",
+            "invalidReceipt",
+            "brokerErrors",
+            "probeErrors",
+        ] {
+            assert_eq!(audit[field], 0, "{field}: {step}");
+        }
+        assert_eq!(step["submitted"], step["published"], "{step}");
+        assert_eq!(step["observed"], step["published"], "{step}");
+        for field in [
+            "drops",
+            "gaps",
+            "errors",
+            "duplicates",
+            "mismatched",
+            "unresolved",
+            "refused",
+            "broker_rejected",
+        ] {
+            assert_eq!(step[field], 0, "{field}: {step}");
+        }
+        if rate > 0.0 {
+            let achieved = step["achieved_in"].as_f64().unwrap();
+            let offered = step["offered"].as_str().unwrap();
+            // A paced publisher can run out of wall time before submitting
+            // the scheduled arrivals. No submitted request may be missing.
+            let intended = step["intended"].as_u64().unwrap();
+            assert_eq!(intended, (rate * 0.5) as u64);
+            assert!(published <= intended);
+            if published < intended {
+                unsent.push(format!("ramp step {}: intended={intended} submitted={published} acked={published} refused=0 unresolved=0 errors=0 audit=", index + 1));
+            }
+
+            let debt = step["drainDebt"].as_u64().unwrap();
+            if achieved < 0.95 * rate {
+                timing.push(format!("step {offered}: achieved ingress {achieved:.0}/s below 95% of offered {rate:.0}/s"));
+            }
+            if debt > 100 && debt as f64 > published as f64 * 0.005 {
+                timing.push(format!(
+                    "step {offered}: material drain debt {debt} before steady-state latency"
+                ));
+            }
+            let p99 = step["latency"]["p99_ms"].as_f64().unwrap();
+            qualified |= step["steadyStateHealthy"] == true && p99 < 5.0;
+        }
     }
+    // Only the dedicated paired job gates on wall-clock performance. Require
+    // every reported failure to match a measured miss, including its value.
+    if !qualified {
+        timing.insert(0, "no fixed-rate step qualified (lossless, at least 95% of the offered rate, p99 under 5 ms)".into());
+    }
+    let failures = ramp["failures"].as_array().unwrap();
+    for prefix in unsent {
+        let failure = failures[timing.len()].as_str().unwrap();
+        assert!(failure.starts_with(&prefix), "{stderr}");
+        timing.push(failure.to_owned());
+    }
+    assert_eq!(ramp["failures"], serde_json::json!(timing), "{stderr}");
+    assert_eq!(ramp["passed"], timing.is_empty(), "{stderr}");
+    assert_eq!(
+        out.status.code(),
+        Some(i32::from(!timing.is_empty())),
+        "{stderr}"
+    );
 }
 
 #[test]

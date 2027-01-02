@@ -265,6 +265,8 @@ pub(crate) async fn run_topic_owner_loop(
             while end < taken.len() && Arc::ptr_eq(&taken[end].engine, &engine) {
                 end += 1;
             }
+            #[cfg(feature = "route-counters")]
+            volts_storage::routes::OWNER_BATCH.record(end > 1);
             if end == 1 {
                 let run = taken.remove(0);
                 failed = AssertUnwindSafe(drain_one_run(&engine, run, &stats))
