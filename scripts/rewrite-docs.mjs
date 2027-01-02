@@ -140,7 +140,7 @@ const leads = {
   guides: "Short task recipes with the commands and programs in this checkout.",
   changelog: "Release notes for Volts, starting with v0.1.4.",
   about: "Developer documentation for Volts JSON v1 and broker operation.",
-  "whats-new": "Changes in v0.2.0 since tag v0.1.4. The changelog has the release notes.",
+  "whats-new": "Changes in v0.3.0 since tag v0.2.0. The changelog has the release notes.",
   "use-cases": "Each page is a deployment pattern with real flags, client calls and limits.",
   "use-live-grid": "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
   "use-replication": "A second host needs the same keyed documents and a rehearsed promotion path.",
@@ -640,6 +640,8 @@ await session.send({ op: "PUBLISH", rid: "edit-1", topic: "docs", key: "note-1",
 const generated = JSON.parse(await read("website/data/generated-pages.json"));
 const roadmapData = await loadRoadmap(root);
 let index = await read("website/index.html");
+index = index.replace(/<span class="brand-version">v0\.2\.0<\/span>/, '<span class="brand-version">v0.3.0</span>');
+index = index.replace(/<span>Docs v0\.2\.0<\/span>/, "<span>Docs v0.3.0</span>");
 index = index.replaceAll('href="https://volts.ethantaubman.com/llms.txt"', 'href="llms.txt"');
 index = index.replaceAll('href="https://volts.ethantaubman.com/llms-full.txt"', 'href="llms-full.txt"');
 index = index.replace(/\n?<meta name="robots" content="noindex"\/>/, "");
@@ -792,11 +794,11 @@ const home = `<section class="page home" data-key="home" id="page-home">
 
 const newPages = {
   roadmap: renderRoadmapBody(roadmapData),
-  "whats-new": `${codebox("Shell", "git log v0.1.4..v0.2.0 --oneline")}
-<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.2.0">v0.2.0</a> since tag v0.1.4. The <a href="#changelog">changelog</a> has the release notes.</p>
+  "whats-new": `${codebox("Shell", "git log v0.2.0..v0.3.0 --oneline")}
+<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.3.0">v0.3.0</a> since tag v0.2.0. The <a href="#changelog">changelog</a> has the release notes.</p>
 <h2 id="whats-new-shipped">Shipped capabilities<a class="anchor" href="#whats-new/whats-new-shipped">#</a></h2>
-<p>v0.2.0 adds five Desk Performance broker switches, all off by default. <code>--dx-commit-wake</code> moves ordinary <code>SUBSCRIBE_QUERY</code> and <code>SUBSCRIBE_CHANGES</code> workers from the 20 ms poll to a commit signal. <code>--multi-topic-publish</code> stages eligible volatile publishes by topic; dispatch is still serial, so no throughput benefit is claimed. <code>--dx-view-batches</code> and <code>--dx-share-plans</code> are reserved, and <code>--dx-plan-shadow</code> only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate <code>connect/</code> workspace; the broker does not start it, and no external adapter ships. See <a href="#changelog">Changelog</a>.</p>
-<p>v0.1.4 includes raw <code>SUBSCRIBE_VIEWPORT</code> windows, negotiated live queries, and opt-in transactions and named queues.</p>
+<p>v0.3.0 adds opt-in SBE and Protobuf broker codecs (#552), all off unless the broker is built with <code>native-codecs</code> and started with the codec flags. JSON remains the default wire protocol. The console gains subscription isolation, live filter preview, pin-and-compare, recipe checks, topic streaming to shell tools, starter exports, schema review, symbol lists, declared-schema inspection and qualification tests (#556–#567). Eight SDKs share a live JSON conformance suite and streaming session entry points (#583–#598). VOLTS Connect adds offline plan inspection (#565), authenticated operations with durable replay (#569) and runtime fencing fixes (#568). See <a href="#changelog">Changelog</a>.</p>
+<p>v0.2.0 added five Desk Performance broker switches, all off by default, and VOLTS Connect F00–F06 in a separate <code>connect/</code> workspace.</p>
 <h2 id="whats-new-docs">New documentation<a class="anchor" href="#whats-new/whats-new-docs">#</a></h2>
 <p>This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.</p>
 <h2 id="whats-new-gates">Remaining qualification<a class="anchor" href="#whats-new/whats-new-gates">#</a></h2>
@@ -1072,7 +1074,7 @@ const llms = `# Volts · Developer guide
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for Volts on main, released as v0.2.0. The previous product tag is v0.1.4 (35804e91). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for Volts on main, prepared as v0.3.0. The previous product tag is v0.2.0. Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 

@@ -8,8 +8,8 @@ const html = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
 
 const inventory = JSON.parse(await read("website/data/api-inventory.json"));
 const verified = JSON.parse(await read("website/data/api-examples.json"));
-const release = await read("docs/releases/v0.2.0.md");
-const previousRelease = await read("docs/releases/v0.1.4.md");
+const release = await read("docs/releases/v0.3.0.md");
+const previousRelease = await read("docs/releases/v0.2.0.md");
 
 const examples = {
   "--ws-bind": "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
@@ -202,7 +202,7 @@ function inlineMd(text) {
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
 }
 
-function renderRelease(md, prefix = "changelog-") {
+function renderRelease(md, prefix = "changelog-", primaryRelease = false) {
   const lines = md.replaceAll("\r\n", "\n").split("\n");
   const out = [];
   let list = null;
@@ -229,7 +229,8 @@ function renderRelease(md, prefix = "changelog-") {
     if (heading) {
       closeList();
       const level = heading[1].length + 1;
-      const id = prefix + slug(heading[2]);
+      const slugged = slug(heading[2]);
+      const id = primaryRelease && slugged === "highlights" ? "changelog-highlights" : prefix + slugged;
       out.push(`<h${level} id="${id}">${inlineMd(heading[2])}<a class="anchor" href="#changelog/${id}">#</a></h${level}>`);
       continue;
     }
@@ -255,8 +256,8 @@ function renderRelease(md, prefix = "changelog-") {
 }
 
 const changelog = `<p class="lead">Release notes for Volts, starting with v0.1.4. Later versions will add files under <code>docs/releases/</code>.</p>
-${renderRelease(release, "changelog-v0-2-0-")}
-${renderRelease(previousRelease)}
+${renderRelease(release, "changelog-v0-3-0-", true)}
+${renderRelease(previousRelease, "changelog-v0-2-0-")}
 <p>Upgrade and rollback: <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade-rollback.md</a>.</p>`;
 
 const architecture = `<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>

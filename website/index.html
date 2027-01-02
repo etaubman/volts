@@ -40,7 +40,7 @@
 </head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><button aria-expanded="false" aria-label="Open chapter list" class="mobilemenu">☰</button>
-<a aria-label="Volts developer guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/><span class="brand-version">v0.2.0</span></a>
+<a aria-label="Volts developer guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/><span class="brand-version">v0.3.0</span></a>
 <nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="quickstart">Get started</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#use-cases" data-global-nav="use-cases">Use cases</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#configuration" data-global-nav="operations">Operations</a><a href="#roadmap" data-global-nav="roadmap">Roadmap</a></nav>
 <div class="toptools"><button aria-label="Search the guide" id="search"><svg fill="none" height="17" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="17"><circle cx="10.5" cy="10.5" r="7.2"></circle><path d="m16 16 5 5"></path></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
 <div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Copy page as Markdown"><span>Copy page as Markdown</span></button><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
@@ -52,7 +52,7 @@
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="architecture" aria-expanded="true">Architecture</button><div class="menu-panel"><a data-nav="architecture" href="#architecture">System map</a><a data-nav="write-path" href="#write-path">Write path</a><a data-nav="read-path" href="#read-path">Read and subscription path</a><a data-nav="architecture-detail" href="#architecture-detail">Architecture deep dive</a><a data-nav="latency" href="#latency">Latency</a><a data-nav="guarantees" href="#guarantees">Guarantees and limits</a><a data-nav="recovery" href="#recovery">Storage and recovery</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="operations" aria-expanded="true">Operations</button><div class="menu-panel"><a data-nav="configuration" href="#configuration">Configure the broker</a><a data-nav="sizing" href="#sizing">Hardware sizing</a><a data-nav="monitoring" href="#monitoring">Health and metrics</a><a data-nav="incidents" href="#incidents">Troubleshoot</a><a data-nav="console" href="#console">Operations console</a><a data-nav="screens" href="#screens">Console screenshots</a><a data-nav="performance" href="#performance">Performance</a><a data-nav="changelog" href="#changelog">Changelog</a><a data-nav="about" href="#about">About this guide</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="roadmap" aria-expanded="true">Roadmap</button><div class="menu-panel"><a data-nav="roadmap" href="#roadmap">Roadmap</a></div></div>
-</nav><a class="version" href="#changelog"><span>Docs v0.2.0</span><span>→</span></a></aside>
+</nav><a class="version" href="#changelog"><span>Docs v0.3.0</span><span>→</span></a></aside>
 <main id="main" tabindex="-1">
 <section class="page home" data-key="home" id="page-home">
 <div class="docs-home">
@@ -271,11 +271,11 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <section class="page articlepage" data-key="whats-new" hidden="" id="page-whats-new"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started</div>
 <h1 tabindex="-1">What's new</h1>
-<div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git log v0.1.4..v0.2.0 --oneline</code></pre></div>
-<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.2.0">v0.2.0</a> since tag v0.1.4. The <a href="#changelog">changelog</a> has the release notes.</p>
+<div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git log v0.2.0..v0.3.0 --oneline</code></pre></div>
+<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.3.0">v0.3.0</a> since tag v0.2.0. The <a href="#changelog">changelog</a> has the release notes.</p>
 <h2 id="whats-new-shipped">Shipped capabilities<a class="anchor" href="#whats-new/whats-new-shipped">#</a></h2>
-<p>v0.2.0 adds five Desk Performance broker switches, all off by default. <code>--dx-commit-wake</code> moves ordinary <code>SUBSCRIBE_QUERY</code> and <code>SUBSCRIBE_CHANGES</code> workers from the 20 ms poll to a commit signal. <code>--multi-topic-publish</code> stages eligible volatile publishes by topic; dispatch is still serial, so no throughput benefit is claimed. <code>--dx-view-batches</code> and <code>--dx-share-plans</code> are reserved, and <code>--dx-plan-shadow</code> only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate <code>connect/</code> workspace; the broker does not start it, and no external adapter ships. See <a href="#changelog">Changelog</a>.</p>
-<p>v0.1.4 includes raw <code>SUBSCRIBE_VIEWPORT</code> windows, negotiated live queries, and opt-in transactions and named queues.</p>
+<p>v0.3.0 adds opt-in SBE and Protobuf broker codecs (#552), all off unless the broker is built with <code>native-codecs</code> and started with the codec flags. JSON remains the default wire protocol. The console gains subscription isolation, live filter preview, pin-and-compare, recipe checks, topic streaming to shell tools, starter exports, schema review, symbol lists, declared-schema inspection and qualification tests (#556–#567). Eight SDKs share a live JSON conformance suite and streaming session entry points (#583–#598). VOLTS Connect adds offline plan inspection (#565), authenticated operations with durable replay (#569) and runtime fencing fixes (#568). See <a href="#changelog">Changelog</a>.</p>
+<p>v0.2.0 added five Desk Performance broker switches, all off by default, and VOLTS Connect F00–F06 in a separate <code>connect/</code> workspace.</p>
 <h2 id="whats-new-docs">New documentation<a class="anchor" href="#whats-new/whats-new-docs">#</a></h2>
 <p>This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.</p>
 <h2 id="whats-new-gates">Remaining qualification<a class="anchor" href="#whats-new/whats-new-gates">#</a></h2>
@@ -1976,7 +1976,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">ACK rust-… at 1 (APPLIED)
 UPSERT rust-… at 1 sensorId=&quot;rust-…&quot; site=&quot;hall-a&quot; status=&quot;ONLINE&quot; value=&quot;0&quot;</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/first_reading.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/rust/first_reading.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Subscribe from the current head, then correlate a write with its live update.
+<div class="codebox"><div><span>examples/rust/first_reading.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/first_reading.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Subscribe from the current head, then correlate a write with its live update.
 
 use std::{env, error::Error, time::Duration};
 
@@ -2042,7 +2042,7 @@ async fn first_reading() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7230 at offset 1 (APPLIED)
 sensor-a-… revision 7235 at offset 2 (APPLIED)</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/publish.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/rust/publish.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Replace a reading at a stable key and compare the two publish receipts.
+<div class="codebox"><div><span>examples/rust/publish.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/publish.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Replace a reading at a stable key and compare the two publish receipts.
 use std::{env, error::Error};
 
 use serde_json::json;
@@ -2080,7 +2080,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a sequence 1 reached offset 1
 sensor-b sequence 2 reached offset 2
 sensor-c sequence 3 reached offset 3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/pipeline.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/rust/pipeline.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Submit a bounded group of writes and reconcile each result with its input.
+<div class="codebox"><div><span>examples/rust/pipeline.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/pipeline.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Submit a bounded group of writes and reconcile each result with its input.
 use std::{collections::BTreeMap, env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -2131,7 +2131,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Visible reading-…
 FILTER_EXIT reading-… remains on the topic</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/filter_exit.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/rust/filter_exit.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Watch one online sensor enter a view, then leave when it goes offline.
+<div class="codebox"><div><span>examples/rust/filter_exit.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/filter_exit.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Watch one online sensor enter a view, then leave when it goes offline.
 use std::{env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -2185,7 +2185,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <ul class="example-notes"><li>Save the last processed offset as a bookmark after the first observed change.</li><li>Publish another change, then start a reader after that saved position.</li><li>Replay recovers the missed update without skipping the stored offset.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust replay</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Resumed after 1, recovered reading-… at 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/replay.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/rust/replay.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Open a new session and recover a change published after a saved offset.
+<div class="codebox"><div><span>examples/rust/replay.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/replay.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Open a new session and recover a change published after a saved offset.
 use std::{env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -2240,7 +2240,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <ul class="example-notes"><li>Open a negotiated session that offers dx_query_v1.</li><li>Publish one ONLINE document on topic sensors.</li><li>Run the query plan and check that at least one row returns.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust query</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">rows 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/query.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/rust/query.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Query sensors with a JSON plan on a negotiated Rust session.
+<div class="codebox"><div><span>examples/rust/query.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/rust/query.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Query sensors with a JSON plan on a negotiated Rust session.
 
 use serde_json::json;
 use volts_client::failover::{FailoverClient, FailoverConfig};
@@ -2281,7 +2281,7 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot TS-… value 0
 Live TS-… value 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/readings.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/typescript/readings.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import assert from &quot;node:assert/strict&quot;;
+<div class="codebox"><div><span>examples/typescript/readings.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/readings.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
 import type { WireMessage } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2347,7 +2347,7 @@ try {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/publish.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/typescript/publish.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Replace a reading at a stable key and compare the two publish receipts.
+<div class="codebox"><div><span>examples/typescript/publish.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/publish.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Replace a reading at a stable key and compare the two publish receipts.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2382,7 +2382,7 @@ try {
 <ul class="example-notes"><li>Write three sensors, then subscribe with a ONLINE filter for that batch.</li><li>Collect every ROWS frame until SNAPSHOT_END before reading the view.</li><li>The snapshot contains only the two online sensors; the offline sensor stays out.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Online sensors: sensor-a sensor-d</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/snapshot.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/typescript/snapshot.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Select the two online sensors from a batch of three.
+<div class="codebox"><div><span>examples/typescript/snapshot.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/snapshot.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Select the two online sensors from a batch of three.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2428,7 +2428,7 @@ try {
 <ul class="example-notes"><li>Watch one online sensor, then publish the update that takes it out of the filter.</li><li>The same subscription delivers REMOVE with FILTER_EXIT for that key.</li><li>The record remains on the topic after it leaves the online view.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">TS-… left the online set FILTER_EXIT</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/filter_exit.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/typescript/filter_exit.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Observe an offline sensor leaving the online set.
+<div class="codebox"><div><span>examples/typescript/filter_exit.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/filter_exit.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Observe an offline sensor leaving the online set.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2478,7 +2478,7 @@ try {
 <ul class="example-notes"><li>Record the offset of the last applied change as a bookmark.</li><li>Publish a later change, then resume a reader after the saved offset.</li><li>Replay delivers the missed update and stops at the requested through position.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript replay</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Resumed after 1 recovered TS-… at 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/replay.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/typescript/replay.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Open a new session and recover a change published after a saved offset.
+<div class="codebox"><div><span>examples/typescript/replay.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/replay.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Open a new session and recover a change published after a saved offset.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -2532,7 +2532,7 @@ try {
 <ul class="example-notes"><li>Open a negotiated session that offers dx_query_v1.</li><li>Publish one ONLINE document on topic sensors.</li><li>Run the query plan and check that at least one row returns.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript query</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">rows 1 cut 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/query.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/typescript/query.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Query sensors with the TypeScript fluent builder.
+<div class="codebox"><div><span>examples/typescript/query.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/typescript/query.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Query sensors with the TypeScript fluent builder.
 import assert from &quot;node:assert/strict&quot;;
 import { Client, eq } from &quot;../../clients/typescript/dist/index.js&quot;;
 
@@ -2559,7 +2559,7 @@ try {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot PY-… 0
 Live PY-… value 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/readings.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/python/readings.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe a seeded reading in a snapshot and its next update in the live feed.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/readings.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/readings.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe a seeded reading in a snapshot and its next update in the live feed.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2612,7 +2612,7 @@ if __name__ == &quot;__main__&quot;:
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/publish.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/python/publish.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Replace a reading at a stable key and compare the two publish receipts.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/publish.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/publish.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Replace a reading at a stable key and compare the two publish receipts.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2647,7 +2647,7 @@ if __name__ == &quot;__main__&quot;:
 <ul class="example-notes"><li>Seed three sensors, then request a snapshot filtered to ONLINE rows.</li><li>The helper returns the matching snapshot rows after the image completes.</li><li>Only the two online sensors appear; the offline sensor is excluded.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Online sensors: sensor-a sensor-d</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/snapshot.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/python/snapshot.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Select the two online sensors from a batch of three.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/snapshot.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/snapshot.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Select the two online sensors from a batch of three.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2686,7 +2686,7 @@ if __name__ == &quot;__main__&quot;:
 <ul class="example-notes"><li>Keep a filtered subscription open while the watched reading is updated.</li><li>The live stream reports that the key left the online set with FILTER_EXIT.</li><li>The offline sensor remains stored on the topic.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">PY-… left the online set FILTER_EXIT</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/filter_exit.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/python/filter_exit.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe an offline sensor leaving the online set.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/filter_exit.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/filter_exit.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe an offline sensor leaving the online set.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2731,7 +2731,7 @@ if __name__ == &quot;__main__&quot;:
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python unsubscribe</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel closed
 Audit received PY-… value 25</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/unsubscribe.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/python/unsubscribe.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Stop one subscription while another keeps receiving updates.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/unsubscribe.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/unsubscribe.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Stop one subscription while another keeps receiving updates.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2782,7 +2782,7 @@ if __name__ == &quot;__main__&quot;:
 <ul class="example-notes"><li>Open a negotiated session that offers dx_query_v1.</li><li>Publish one ONLINE document on topic sensors.</li><li>Run the query plan and check that at least one row returns.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python query</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">rows 1 cut 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/query.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/python/query.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Query sensors with a JSON plan on a negotiated Python session.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/query.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/python/query.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Query sensors with a JSON plan on a negotiated Python session.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2823,7 +2823,7 @@ if __name__ == &quot;__main__&quot;:
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot row
 Live C-… 2
 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/readings.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/c/readings.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/readings.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/readings.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2926,7 +2926,7 @@ int main(void) {
 <ul class="example-notes"><li>Publish one reading and wait for the ACK that echoes the request ID.</li><li>Check the receipt level is APPLIED and capture the committed offset.</li><li>The C API reports errors through volts_last_error when a call fails.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Config C-… applied at 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/publish.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/c/publish.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/publish.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/publish.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2990,7 +2990,7 @@ int main(void) {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;ROWS&quot;,…}
 {&quot;count&quot;:&quot;2&quot;,&quot;cut&quot;:{&quot;0&quot;:&quot;3&quot;},&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;SNAPSHOT_END&quot;,&quot;sid&quot;:&quot;site&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/snapshot.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/c/snapshot.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/snapshot.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/snapshot.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -3072,7 +3072,7 @@ int main(void) {
 <ul class="example-notes"><li>Subscribe to online sensors and update the watched key.</li><li>The next matching frame is REMOVE with reason FILTER_EXIT.</li><li>Copy the JSON payload before requesting the following frame.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;epoch&quot;:1,&quot;dseq&quot;:&quot;4&quot;,&quot;p&quot;:0,&quot;offset&quot;:&quot;2&quot;,&quot;key&quot;:&quot;C-…&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/filter-exit.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/c/filter-exit.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/filter-exit.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/filter-exit.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -3159,7 +3159,7 @@ int main(void) {
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REPLAY_BEGIN&quot;,…}
 {&quot;op&quot;:&quot;UPSERT&quot;,…,&quot;offset&quot;:&quot;2&quot;,…}
 {&quot;count&quot;:&quot;1&quot;,&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;REPLAY_END&quot;,&quot;sid&quot;:&quot;catchup&quot;,&quot;through&quot;:{&quot;0&quot;:&quot;2&quot;}}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/replay.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/c/replay.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/replay.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/c/replay.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -3247,7 +3247,7 @@ int main(void) {
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot row
 Live CPP-… 2
 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/readings.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/cpp/readings.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/readings.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/readings.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3319,7 +3319,7 @@ int main() try {
 <ul class="example-notes"><li>Publish one reading through the C++17 wrapper around the native session.</li><li>Confirm the ACK request ID, APPLIED level and committed offset.</li><li>Owning frame strings remain valid after the next read.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Config CPP-… applied at 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/publish.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/cpp/publish.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/publish.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/publish.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3362,7 +3362,7 @@ int main() try {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;ROWS&quot;,…}
 {&quot;count&quot;:&quot;2&quot;,&quot;cut&quot;:{&quot;0&quot;:&quot;3&quot;},&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;SNAPSHOT_END&quot;,&quot;sid&quot;:&quot;site&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/snapshot.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/cpp/snapshot.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/snapshot.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/snapshot.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3423,7 +3423,7 @@ int main() try {
 <ul class="example-notes"><li>Watch an online sensor, then publish the update that breaks the filter.</li><li>The wrapper surfaces REMOVE with FILTER_EXIT for that key.</li><li>The offline record stays on the topic after it leaves the view.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;epoch&quot;:1,&quot;dseq&quot;:&quot;4&quot;,&quot;p&quot;:0,&quot;offset&quot;:&quot;2&quot;,&quot;key&quot;:&quot;CPP-…&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/filter-exit.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/cpp/filter-exit.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/filter-exit.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/filter-exit.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3489,7 +3489,7 @@ int main() try {
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REPLAY_BEGIN&quot;,…}
 {&quot;op&quot;:&quot;UPSERT&quot;,…,&quot;offset&quot;:&quot;2&quot;,…}
 {&quot;count&quot;:&quot;1&quot;,&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;REPLAY_END&quot;,&quot;sid&quot;:&quot;catchup&quot;,&quot;through&quot;:{&quot;0&quot;:&quot;2&quot;}}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/replay.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/cpp/replay.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/replay.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/cpp/replay.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -3555,7 +3555,7 @@ int main() try {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot JAVA-… online
 Live JAVA-… value 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/FirstReading.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/java/FirstReading.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/FirstReading.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/FirstReading.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3625,7 +3625,7 @@ public final class FirstReading {
 <ul class="example-notes"><li>Publish two revisions for the same key on one Java session.</li><li>Each receipt reports the committed ACK offset.</li><li>The later offset is the current revision for that key.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7120 -&gt; 7125, ACK offsets 1 -&gt; 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/PublishReading.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/java/PublishReading.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/PublishReading.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/PublishReading.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3657,7 +3657,7 @@ public final class PublishReading {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Online sensor …-1
 Online sensor …-3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/SelectReadings.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/java/SelectReadings.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/SelectReadings.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/SelectReadings.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.Map;
@@ -3706,7 +3706,7 @@ public final class SelectReadings {
 <ul class="example-notes"><li>Subscribe to online sensors and update the watched key.</li><li>The session reports that the key was removed from the online view.</li><li>The offline sensor remains on the topic after FILTER_EXIT.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">JAVA-… went offline, removed from the online sensors view</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/FilterExit.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/java/FilterExit.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/FilterExit.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/FilterExit.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3751,7 +3751,7 @@ public final class FilterExit {
 <ul class="example-notes"><li>Open a panel subscription and an audit subscription on one session.</li><li>Unsubscribe the panel, then publish another change.</li><li>The audit subscription still receives the update.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java unsubscribe</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel stopped, audit received JAVA-…</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/Unsubscribe.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/java/Unsubscribe.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/Unsubscribe.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/java/Unsubscribe.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3796,7 +3796,7 @@ public final class Unsubscribe {
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp readings</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot CS-… online
 Live CS-… value 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/Program.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/csharp/Program.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/Program.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/Program.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 static object Reading(string value) =&gt; new { sensor = &quot;sensor-a&quot;, site = &quot;hall-a&quot;, status = &quot;ONLINE&quot;, value };
 
@@ -3853,7 +3853,7 @@ await session.UnsubscribeAsync(sid, subscription.GetProperty(&quot;epoch&quot;).
 <ul class="example-notes"><li>Publish two revisions for one key with the same cancellation token.</li><li>Each PublishAsync result carries the committed ACK offset.</li><li>Compare the two offsets to see which write landed later.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp publish</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">sensor-a-… revision 7120 -&gt; 7125, ACK offsets 1 -&gt; 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/PublishReading.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/csharp/PublishReading.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/PublishReading.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/PublishReading.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3877,7 +3877,7 @@ Console.WriteLine($&quot;{key} revision 7120 -&gt; 7125, ACK offsets {before} -&
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp snapshot</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Online sensor …-1
 Online sensor …-3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/SelectReadings.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/csharp/SelectReadings.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/SelectReadings.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/SelectReadings.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3919,7 +3919,7 @@ if (expected.Count != 0) throw new InvalidDataException($&quot;Missing sensors {
 <ul class="example-notes"><li>Watch an online sensor and publish the update that leaves the filter.</li><li>The live stream reports that the key left the online sensors view.</li><li>The offline record remains on the topic.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp filter-exit</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">CS-… went offline, removed from the online sensors view</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/FilterExit.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/csharp/FilterExit.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/FilterExit.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/FilterExit.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3958,7 +3958,7 @@ while (true)
 <ul class="example-notes"><li>Subscribe twice, then stop the panel subscription.</li><li>Publish another change after the panel is closed.</li><li>The audit subscription still receives the update.</li></ul>
 <div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp unsubscribe</code></pre></div>
 <details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel stopped, audit received CS-…</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/Unsubscribe.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/csharp/Unsubscribe.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/Unsubscribe.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/csharp/Unsubscribe.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3996,7 +3996,7 @@ while (true)
 Live JS-… value 54000 ACK 2
 Left the online set FILTER_EXIT
 Unsubscribed. The offline sensor remains on the topic.</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/javascript/first-reading.mjs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/2950b4cf1b49fd57c49e2275e716917219231e49/examples/javascript/first-reading.mjs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Node.js 24+ with no packages. Use a disposable development broker.
+<div class="codebox"><div><span>examples/javascript/first-reading.mjs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/276b749e89fcae0c4636078353684ba5bc626ca8/examples/javascript/first-reading.mjs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Node.js 24+ with no packages. Use a disposable development broker.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { on, once } from &quot;node:events&quot;;
@@ -6502,6 +6502,94 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 
 <div class="pager"><a href="#screens"><small>← Previous</small>Console screenshots</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#performance/scaling">Subscriber scaling</a><a href="#performance/scorecard">WSL2 scorecard · 30 Dec 2026</a><a href="#performance/performance-paired">v0.1.4 paired comparison · 31 Dec 2026</a><a href="#performance/performance-inflight-archive">Archived publisher window sweep (23 Dec 2026)</a><a href="#performance/performance-window">How the in-flight limit changed delivery</a><a href="#performance/performance-wait">When to send the next request</a><a href="#performance/performance-method">What the test measured</a><a href="#performance/performance-catalogue">Benchmark catalog</a><a href="#performance/performance-verify">Check the results</a><hr/><a href="#architecture">System map →</a></aside></section>
 <section class="page articlepage" data-key="changelog" hidden="" id="page-changelog"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operations</div><h1 tabindex="-1">Changelog</h1><div class="prose"><p class="lead">Release notes for Volts, starting with v0.1.4.</p>
+<h2 id="changelog-v0-3-0-volts-v0-3-0">Volts v0.3.0<a class="anchor" href="#changelog/changelog-v0-3-0-volts-v0-3-0">#</a></h2>
+<p>This note covers the changes on <code>main</code> since <a href="https://github.com/etaubman/volts/releases/tag/v0.2.0">v0.2.0</a>, through <code>276b749</code>, plus these release notes. The default JSON wire protocol is unchanged; the native SBE and Protobuf codecs added in <a href="https://github.com/etaubman/volts/pull/552">#552</a> are opt-in and off by default. It changes no default.</p>
+<p>Package versions in this checkout stay <code>0.0.0-f1</code> / <code>0.0.0.dev1</code>, matching v0.1.0 through v0.2.0. The public version is the Git tag.</p>
+<h3 id="changelog-v0-3-0-experimental-native-broker-codecs">Experimental native broker codecs<a class="anchor" href="#changelog/changelog-v0-3-0-experimental-native-broker-codecs">#</a></h3>
+<p><a href="https://github.com/etaubman/volts/blob/main/docs/native-codecs.md">Fixed SBE and Protobuf messages</a> can share an operator-declared topic with JSON clients. Both codecs start disabled. A journaled pilot requires a <a href="https://github.com/etaubman/volts/blob/main/docs/native-storage.md">new native root and a compatible reader</a>. Retain that reader when withdrawing write access. The <a href="https://github.com/etaubman/volts/blob/main/docs/native-qualification.md">qualification record</a> lists open hardware, endurance and desk checks. No production or throughput claim accompanies this pilot.</p>
+<h3 id="changelog-highlights">Highlights<a class="anchor" href="#changelog/changelog-highlights">#</a></h3>
+<ul>
+<li><strong>Opt-in SBE and Protobuf codecs (<a href="https://github.com/etaubman/volts/pull/552">#552</a>).</strong> The standalone broker can accept fixed SBE or Protobuf business records on an operator-declared topic and deliver the same representation to a compatible subscriber. A JSON client on the same topic sees the same keys, versions and offsets. JSON remains the default, and the codecs stay disabled unless the broker is built with the <code>native-codecs</code> feature and started with the codec flags.</li>
+<li><strong>Console filtering and inspection (<a href="https://github.com/etaubman/volts/pull/556">#556</a>, <a href="https://github.com/etaubman/volts/pull/557">#557</a>, and <a href="https://github.com/etaubman/volts/pull/558">#558</a> through <a href="https://github.com/etaubman/volts/pull/567">#567</a>).</strong> The console keeps the working view when a subscription is replaced or refused, lets you preview a live filter before applying it, pins a row to compare two observed versions, and adds recipe checks, topic streaming to shell tools, starter project exports, schema review and declared-schema inspection.</li>
+<li><strong>SDK streaming sessions and shared conformance checks (<a href="https://github.com/etaubman/volts/pull/583">#583</a>, <a href="https://github.com/etaubman/volts/pull/584">#584</a>, <a href="https://github.com/etaubman/volts/pull/586">#586</a>, <a href="https://github.com/etaubman/volts/pull/588">#588</a>, <a href="https://github.com/etaubman/volts/pull/590">#590</a>, <a href="https://github.com/etaubman/volts/pull/592">#592</a>, <a href="https://github.com/etaubman/volts/pull/593">#593</a>, <a href="https://github.com/etaubman/volts/pull/595">#595</a>, <a href="https://github.com/etaubman/volts/pull/598">#598</a>).</strong> Python, Java, .NET, Go, C, C++ and React gain streaming session entry points for ordered JSON commands and deliveries. One suite runs the same live JSON scenarios against all eight SDKs, and a packaging check compares local package builds.</li>
+<li><strong>Durability and storage qualification (<a href="https://github.com/etaubman/volts/pull/577">#577</a>, <a href="https://github.com/etaubman/volts/pull/591">#591</a>, <a href="https://github.com/etaubman/volts/pull/596">#596</a>).</strong> A fix stops a partition retry that was evicted from the producer ledger from being applied again. A frozen baseline and compile-time route counters support durability qualification, and a new recovery drill rehearses offline restore to the recorded cut before a bad batch. No recovery guarantee is claimed by the instrumentation or drill.</li>
+<li><strong>CI and test reliability.</strong> Ten changes fix intermittent test failures, isolate CI jobs from shared caches and loopback ports, move two jobs to GitHub-hosted runners, and add a nightly flake-rate measurement. No test threshold was relaxed.</li>
+</ul>
+<h3 id="changelog-v0-3-0-console">Console<a class="anchor" href="#changelog/changelog-v0-3-0-console">#</a></h3>
+<ul>
+<li><strong>Subscription isolation (<a href="https://github.com/etaubman/volts/pull/556">#556</a>).</strong> Console subscriptions get fresh request and subscription IDs, stage a replacement separately, and retire the previous subscription only after the replacement is published. A broker refusal is shown without replacing the working view, and late frames, reconnects and worker progress from an older subscription are ignored.</li>
+<li><strong>Live filter preview (<a href="https://github.com/etaubman/volts/pull/557">#557</a>).</strong> Preview keeps one candidate filter separate from the working view. Apply switches to the candidate once it is up to date. Cancel, edits, expiry and refusals discard it. If the broker reports no space, the console offers an explicit refresh and shows the gap.</li>
+<li><strong>Pin and compare (<a href="https://github.com/etaubman/volts/pull/558">#558</a>).</strong> Select a row to hold one pair of observed versions per tab and compare them on demand, with each observation's position, epoch and version. The comparison tells deletion, filter exit, unknown removal, absent values and null apart. It shows two observations and cannot reconstruct the history between them.</li>
+<li><strong>Recipe checks (<a href="https://github.com/etaubman/volts/pull/559">#559</a>).</strong> The example launcher accepts <code>--check</code> before Cargo runs. It writes a versioned JSON report that names the first failing phase, the exit code and a remedy. In <strong>Demo &amp; Load</strong>, you can copy the check command and paste its report to review it locally.</li>
+<li><strong>Topic streaming for shell tools (<a href="https://github.com/etaubman/volts/pull/560">#560</a>).</strong> The console generates a quoted POSIX command for the accepted source. The new opt-in <code>volts watch --stream</code> path checks snapshot and replay boundaries, counts, sequence, epoch, positions and source identity before it writes JSONL. The existing viewport watch is still available.</li>
+<li><strong>Starter projects (<a href="https://github.com/etaubman/volts/pull/561">#561</a>).</strong> The console exports standalone TypeScript and Python starter projects. <code>node scripts/starter.mjs init python my-reading</code> previews the project by default, and <code>--write</code> requires a new directory.</li>
+<li><strong>Schema review (<a href="https://github.com/etaubman/volts/pull/562">#562</a>).</strong> <strong>Schemas</strong> compares two v1 JSON manifests in the page, reports strict-reader compatibility in each direction, and generates downloadable TypeScript and Rust bindings that match <code>volts schema generate</code>.</li>
+<li><strong>Symbol lists (<a href="https://github.com/etaubman/volts/pull/563">#563</a>).</strong> The <strong>Symbols</strong> field combines a case-sensitive IN list with the existing filter, rejects duplicates and expressions over the limit, and uses the same preview, cancel and apply flow.</li>
+<li><strong>Declared schema inspection (<a href="https://github.com/etaubman/volts/pull/564">#564</a>).</strong> The console can read the active topic's declared schema with the opt-in <code>DESCRIBE_TOPIC</code> request and compare its fingerprint with the schema review. It adds no broker behavior.</li>
+<li><strong>Tape truncation warning (<a href="https://github.com/etaubman/volts/pull/566">#566</a>).</strong> After a pause, the tape reports how many frames were lost when the ring wrapped.</li>
+<li><strong>Console qualification tests (<a href="https://github.com/etaubman/volts/pull/567">#567</a>).</strong> Adds test instrumentation for React races, worker resets and browser retention, and runs the React checks on console pull requests. Test-only; no visual change.</li>
+</ul>
+<h3 id="changelog-v0-3-0-sdks-and-packaging">SDKs and packaging<a class="anchor" href="#changelog/changelog-v0-3-0-sdks-and-packaging">#</a></h3>
+<ul>
+<li><strong>Shared conformance suite (<a href="https://github.com/etaubman/volts/pull/583">#583</a>).</strong> <code>clients/conformance/</code> runs shared live JSON scenarios against isolated brokers through each SDK's public session API. See <a href="https://github.com/etaubman/volts/blob/main/docs/SDK_CONFORMANCE.md">SDK conformance</a>.</li>
+<li><strong>Python (<a href="https://github.com/etaubman/volts/pull/584">#584</a>).</strong> Opt-in changefeed offer and explicit JSON frame sending with the existing bounded reader.</li>
+<li><strong>Java (<a href="https://github.com/etaubman/volts/pull/586">#586</a>).</strong> Opt-in <code>connectStreams</code>, <code>sendFrame</code> and <code>receiveFrame</code> on the blocking JSON session. Existing blocking and asynchronous APIs keep their behavior.</li>
+<li><strong>.NET (<a href="https://github.com/etaubman/volts/pull/588">#588</a>).</strong> Opt-in streaming sessions that require a changefeed, caller-correlated sends, ordered reads and structured batch refusals.</li>
+<li><strong>Go (<a href="https://github.com/etaubman/volts/pull/590">#590</a>).</strong> A dedicated stream for ordered JSON commands and deliveries, with context-aware <code>Send</code> and <code>Receive</code>. The existing typed read queue stays separate.</li>
+<li><strong>C (<a href="https://github.com/etaubman/volts/pull/592">#592</a>).</strong> A new opt-in session entry point in <code>volts-ffi</code> for changefeeds. Existing HELLO profiles are unchanged.</li>
+<li><strong>C++ (<a href="https://github.com/etaubman/volts/pull/593">#593</a>).</strong> <code>Session::open_streams</code>, built on the new C entry point. Existing constructors are unchanged.</li>
+<li><strong>React (<a href="https://github.com/etaubman/volts/pull/595">#595</a>).</strong> A <code>useVoltsFrames</code> hook for ordered JSON operations. The caller keeps session ownership and frame routing.</li>
+<li><strong>SDK gate and package builds (<a href="https://github.com/etaubman/volts/pull/598">#598</a>).</strong> CI runs the same live cases and quickstarts for all eight SDKs on client and spec pull requests. A packaging check builds wheels, Maven, NuGet, npm, Go proxy and Linux native artifacts in temporary directories and compares SHA-256 manifests. Nothing is published to a registry. Reproducibility is checked on one host with the same tools, and multi-platform packaging is deferred.</li>
+<li><strong>Durable queue timing in CI (<a href="https://github.com/etaubman/volts/pull/600">#600</a>).</strong> Allows durable queue round trips to complete before checking lease expiry in SDK CI.</li>
+</ul>
+<p>Each SDK pull request reports that its SDK passes all 11 rows of the shared conformance matrix locally. The committed matrix in <a href="https://github.com/etaubman/volts/blob/main/docs/SDK_CONFORMANCE.md"><code>docs/SDK_CONFORMANCE.md</code></a> shows pass for all eight SDKs.</p>
+<h3 id="changelog-v0-3-0-durability-and-storage-qualification">Durability and storage qualification<a class="anchor" href="#changelog/changelog-v0-3-0-durability-and-storage-qualification">#</a></h3>
+<ul>
+<li><strong>Evicted partition retries (<a href="https://github.com/etaubman/volts/pull/596">#596</a>).</strong> The producer ledger saved each lane's high-water mark under a sequence-zero key but looked it up with the request sequence. After an outcome was evicted, a repeated operation could be admitted again. The lookup now checks retained outcomes first, then the lane watermark. Internal snapshot writers that resume past an installed cut are preserved, and gaps are rejected for established client producer sessions. This fix does not establish deduplication across restarts.</li>
+<li><strong>Baseline and instrumentation (<a href="https://github.com/etaubman/volts/pull/577">#577</a>).</strong> Freezes <code>main</code> at <code>cb604be</code> (after #552) as the baseline and adds compile-time route counters, behind the <code>route-counters</code> feature, for owner batching, direct delivery selection, WAL buffering and replay. Storage tests gain fault plans for disk-full, I/O errors, torn prefixes, delayed I/O, sync errors and abrupt child exit. The pull request claims no recovery guarantee or production fix. The recorded same-binary repeatability checks did not pass; see the baseline record committed in #577.</li>
+<li><strong>Offline restore drill (<a href="https://github.com/etaubman/volts/pull/591">#591</a>).</strong> Adds a recovery drill test and operator notes that rehearse a verified offline restore to the recorded cut before a bad batch. See <a href="https://github.com/etaubman/volts/blob/main/docs/recovery-drill.md">recovery drill</a>.</li>
+</ul>
+<h3 id="changelog-v0-3-0-ci-and-test-reliability">CI and test reliability<a class="anchor" href="#changelog/changelog-v0-3-0-ci-and-test-reliability">#</a></h3>
+<ul>
+<li><strong>Hosted runners (<a href="https://github.com/etaubman/volts/pull/622">#622</a>).</strong> <code>frontend</code> and <code>rust-lint</code> run on GitHub-hosted runners for same-repo pushes and pull requests. <code>rust-test</code> and the <code>verify-*</code> jobs stay on self-hosted runners.</li>
+<li><strong>Listener ports (<a href="https://github.com/etaubman/volts/pull/580">#580</a>).</strong> Two broker test fixtures (for the independent-topic staging and shared-plan tests) give each WebSocket and diagnostics endpoint its own kernel-assigned loopback listener instead of racing to bind a neighboring port.</li>
+<li><strong>Loopback isolation and bookmarks (<a href="https://github.com/etaubman/volts/pull/610">#610</a>).</strong> The bookmark failover test reserves one port block per pair across restarts and reports child exits. <code>rust-test</code> runs in its own loopback namespace on a hosted VM.</li>
+<li><strong>Compiler cache (<a href="https://github.com/etaubman/volts/pull/618">#618</a>).</strong> CI clears <code>RUSTC_WRAPPER</code>, so builds no longer fail when an inherited shared compiler cache daemon drops its connection. Compiler flags and test jobs are unchanged.</li>
+<li><strong>Nightly flake rates (<a href="https://github.com/etaubman/volts/pull/570">#570</a>).</strong> A nightly workflow runs the full Rust workspace suite five times with <code>--no-fail-fast</code>, keeps the raw logs and reports tests that fail in more than 1% of runs.</li>
+<li><strong>Python testkit (<a href="https://github.com/etaubman/volts/pull/605">#605</a>).</strong> The Python test fixture checks its own broker's listener records before returning an endpoint, so an unrelated listener cannot be handed out, and reports the original worker failure.</li>
+<li><strong>Ramp delivery check (<a href="https://github.com/etaubman/volts/pull/575">#575</a>).</strong> <code>rust-test</code> checks delivery correctness for the paced-to-max ramp separately from timing. The original rate, drain and latency gates still run, unchanged, in a paired job on a dedicated runner.</li>
+<li><strong>Native trace heartbeat (<a href="https://github.com/etaubman/volts/pull/615">#615</a>).</strong> The native codec trace test skips an interleaved text heartbeat instead of decoding it as a binary row. Other unexpected control frames still fail.</li>
+<li><strong>WASM guest timeout (<a href="https://github.com/etaubman/volts/pull/578">#578</a>).</strong> The sandbox timeout test compiles the loop module before it starts timing, so cold compilation is not counted against the guest deadline. The deadline and assertions are unchanged.</li>
+<li><strong>Bootstrap sampling (<a href="https://github.com/etaubman/volts/pull/576">#576</a>).</strong> Fixes the bootstrap resampling used by the same-binary bootstrap self-check, which sampled the adjacent ratios from one bit of the generator, and runs <code>verify-r5</code> on a hosted VM isolated from other builds. Thresholds are unchanged.</li>
+</ul>
+<h3 id="changelog-v0-3-0-connect">Connect<a class="anchor" href="#changelog/changelog-v0-3-0-connect">#</a></h3>
+<ul>
+<li><strong>Offline plan inspection (<a href="https://github.com/etaubman/volts/pull/565">#565</a>).</strong> <code>volts-connect inspect</code> prints a bounded public report of compiled route plans, for up to 500 routes. The console shows the same offline report only when opened with <code>?connections=offline</code>; the default console makes no Connect calls. Live discovery, status and control are not included.</li>
+<li><strong>Authenticated operations and durable replay (<a href="https://github.com/etaubman/volts/pull/569">#569</a>).</strong> Serves authenticated Connect operations with durable command replay and isolated defaults (F07). Adds the control plane, admin HTTP surface, deployment fixtures and operator documentation under <code>docs/connect/control.md</code>.</li>
+<li><strong>Byte scheduling, settlement and ownership fencing (<a href="https://github.com/etaubman/volts/pull/568">#568</a>).</strong> Fixes Connect byte scheduling, settlement and ownership fencing (Q04). See <code>docs/connect/q04.md</code>.</li>
+</ul>
+<h3 id="changelog-v0-3-0-docs-and-site">Docs and site<a class="anchor" href="#changelog/changelog-v0-3-0-docs-and-site">#</a></h3>
+<ul>
+<li><strong>What's new (<a href="https://github.com/etaubman/volts/pull/550">#550</a>).</strong> The What's new page points at the published v0.2.0 release and describes independent-topic staging without a throughput claim.</li>
+<li><strong>Use cases (<a href="https://github.com/etaubman/volts/pull/551">#551</a>).</strong> Each pattern card on the Use cases page lists three example deployments.</li>
+</ul>
+<h3 id="changelog-v0-3-0-other">Other<a class="anchor" href="#changelog/changelog-v0-3-0-other">#</a></h3>
+<ul>
+<li><strong>Broker SIGTERM snapshots (<a href="https://github.com/etaubman/volts/pull/574">#574</a>).</strong> Serializes broker service snapshots during SIGTERM so rolling restarts do not race on partially written state.</li>
+<li><strong>Native codecs (<a href="https://github.com/etaubman/volts/pull/552">#552</a>).</strong> See Highlights. Each native profile is bound to a canonical topic, generation and layout fingerprint, and incompatible readers and ambiguous control messages are rejected before publication. Binary delivery and authorized JSON access share the same owner, versions and producer history. Native records can be stored in a separate journal with checkpoint recovery and reader-only rollback. Rust and Java clients, fixtures and operator guides are included: <a href="https://github.com/etaubman/volts/blob/main/docs/native-codecs.md">native codecs</a>, <a href="https://github.com/etaubman/volts/blob/main/docs/native-storage.md">native storage</a> and <a href="https://github.com/etaubman/volts/blob/main/docs/native-qualification.md">qualification status</a>.</li>
+</ul>
+<h4 id="changelog-v0-3-0-enabling-native-codecs">Enabling native codecs<a class="anchor" href="#changelog/changelog-v0-3-0-enabling-native-codecs">#</a></h4>
+<p>The feature is experimental and disabled by default. Build with <code>--features native-codecs</code>, then pass <code>--codec-registry</code> with a <code>--codec-layout</code> for each <code>--topic-manifest</code>. Add <code>--enable-protobuf</code> to accept the Protobuf profile. A journaled deployment needs its own native data root; see <a href="https://github.com/etaubman/volts/blob/main/docs/native-storage.md">native storage</a>.</p>
+<p><code>cargo build --locked -p volts-broker --features native-codecs --bin volts-broker</code></p>
+<h3 id="changelog-v0-3-0-known-issues">Known issues<a class="anchor" href="#changelog/changelog-v0-3-0-known-issues">#</a></h3>
+<ul>
+<li><strong>Native codec qualification is open.</strong> The <a href="https://github.com/etaubman/volts/blob/main/docs/native-qualification.md">qualification record</a> lists open hardware, endurance and desk checks. No production or throughput claim accompanies this pilot.</li>
+<li><strong>Durability baseline repeatability.</strong> The same-binary repeatability checks recorded for the durability baseline did not pass, so later comparisons are deferred until controls are repeatable. See the baseline record committed in #577.</li>
+<li><strong>Deduplication across restarts.</strong> The evicted-retry fix in #596 does not establish deduplication across restarts.</li>
+<li><strong>Carried over from v0.2.0.</strong> Known issues listed in the <a href="https://github.com/etaubman/volts/blob/main/docs/releases/v0.2.0.md">v0.2.0 notes</a> still apply unless a pull request merged since then fixes them. Recheck this list when the release is cut.</li>
+</ul>
+<h3 id="changelog-v0-3-0-upgrade-notes">Upgrade notes<a class="anchor" href="#changelog/changelog-v0-3-0-upgrade-notes">#</a></h3>
+<p>Follow <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade and rollback</a>. This release changes no default. The default JSON wire protocol is unchanged; leave the native codec feature and flags off to keep the previous behavior. A broker started as before serves JSON as it did in v0.2.0. The storage format version is unchanged (<code>FORMAT_VERSION</code> is 1 before and after).</p>
 <h2 id="changelog-v0-2-0-volts-v0-2-0">Volts v0.2.0<a class="anchor" href="#changelog/changelog-v0-2-0-volts-v0-2-0">#</a></h2>
 <p>This note covers the changes on <code>main</code> since <a href="https://github.com/etaubman/volts/releases/tag/v0.1.4">v0.1.4</a>, through <code>c26a91f</code>, plus these release notes. It changes no default.</p>
 <p>Package versions in this checkout stay <code>0.0.0-f1</code> / <code>0.0.0.dev1</code>, matching v0.1.0 through v0.1.4. The public version is the Git tag.</p>
@@ -6593,74 +6681,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 </ul>
 <h3 id="changelog-v0-2-0-upgrade-notes">Upgrade notes<a class="anchor" href="#changelog/changelog-v0-2-0-upgrade-notes">#</a></h3>
 <p>Follow <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade and rollback</a>. This release changes no default. A broker started without the new switches behaves as it did on <code>main</code> before them: serial publish runs, the 20 ms DX poll and exact query delivery. Leave every Desk Performance switch off to keep that behavior. Journal segment versions are unchanged by this release.</p>
-<h2 id="changelog-volts-v0-1-4">Volts v0.1.4<a class="anchor" href="#changelog/changelog-volts-v0-1-4">#</a></h2>
-<p>This note covers the weekly tag after <a href="https://github.com/etaubman/volts/releases/tag/v0.1.3">v0.1.3</a>. It includes broker throughput work already on <code>main</code> (<a href="https://github.com/etaubman/volts/pull/253">#253</a>, <a href="https://github.com/etaubman/volts/pull/254">#254</a>, <a href="https://github.com/etaubman/volts/pull/255">#255</a>), the negotiated application APIs from <a href="https://github.com/etaubman/volts/pull/256">#256</a> through commit <code>08f89ab</code>, and the remaining <code>release/v0.1.4</code> harness and crash-consistency fixes that those pull requests had not already landed.</p>
-<p>Package versions in this checkout stay <code>0.0.0-f1</code> / <code>0.0.0.dev1</code>, matching v0.1.0 through v0.1.3. The public version is the Git tag.</p>
-<h3 id="changelog-highlights">Highlights<a class="anchor" href="#changelog/changelog-highlights">#</a></h3>
-<ul>
-<li><strong>Broker throughput and subscriber scaling (#253).</strong> Ring progress, publisher batch boundaries, shared fan-out buffers, bounded replay, paced and saturation benches, and joint-election dual-majority checks.</li>
-<li><strong>Public guide refresh (#254, #255).</strong> WSL2 scorecard, architecture diagrams, and hardware-tuning notes. The owner-hardware paired comparison for this candidate is recorded below.</li>
-<li><strong>Negotiated application APIs (#256).</strong> Typed reads, queries, live views, viewports, derived results, history, change streams, RPC, conditional inserts, and optional transactions, named queues, indexes, manifests, and field allowlists. Existing <code>flux.json.v1</code> sessions keep the previous publish, subscribe, replay, and receipt path unless the client offers <code>dx_extensions_v1</code> and the matching capability.</li>
-<li><strong>Crash-consistency and CI harness.</strong> Checkpoint failpoints restore the in-memory lane shadow, the crash-consistency publisher reads acknowledgements in batches of 64, and the cluster metadata persist-failure test no longer depends on Unix permission bits.</li>
-<li><strong>Benchmark harness.</strong> Alternating A/B paired rounds (<code>scripts/paired-bench.mjs</code>), paced-driver diagnostics, and an opt-in lab pacer. Default pacing stays stock.</li>
-</ul>
-<h3 id="changelog-defaults">Defaults<a class="anchor" href="#changelog/changelog-defaults">#</a></h3>
-<div class="tablewrap"><table><thead><tr><th>Feature</th><th>Default</th><th>How to enable</th></tr></thead><tbody>
-<tr><td>Transactions and journal version 65537</td><td>Off</td><td><code>--transactions</code> with <code>--data-dir</code>. Clients must also negotiate <code>dx_txn_v1</code>.</td></tr>
-<tr><td>Named work queues</td><td>Off</td><td><code>--work-queues</code> plus application authentication</td></tr>
-<tr><td>Query indexes</td><td>Off</td><td><code>--query-indexes</code></td></tr>
-<tr><td>Exact commit-time history</td><td>Off</td><td><code>--exact-history</code></td></tr>
-<tr><td>Topic manifests and read-field allowlists</td><td>Off</td><td><code>--topic-manifest</code>, <code>--read-fields</code></td></tr>
-<tr><td>Application reads, queries, live views, RPC</td><td>Negotiated</td><td>Client offers <code>dx_extensions_v1</code> and the operation capability</td></tr>
-<tr><td>Lab pacer</td><td>Stock sleep</td><td><code>--pacer-mode deadline</code> or <code>VOLTS_BENCH_PACER_MODE=deadline</code></td></tr>
-</tbody></table></div>
-<p>A default broker still serves volatile state on loopback. Ordinary publishes keep journal segment version 1. The first transaction rotates the journal to version 65537.</p>
-<h3 id="changelog-one-way-journal-upgrade">One-way journal upgrade<a class="anchor" href="#changelog/changelog-one-way-journal-upgrade">#</a></h3>
-<p>Read <a href="https://github.com/etaubman/volts/blob/main/docs/adr/0006-transaction-journal.md">ADR 0006</a> before enabling transactions on an existing directory.</p>
-<ol>
-<li>Upgrade every durable follower, then the owner. A replica must advertise transaction support before the primary enables <code>--transactions</code>.</li>
-<li>Keep <code>--transactions</code> on every node that can become a source of upgraded history.</li>
-<li>A local sync receipt does not prove that an asynchronous replica received the commit. Inspect replica offsets before a planned promotion.</li>
-<li>To stop admitting new transactions, disable <code>--transactions</code> and keep a transaction-aware reader. Downgrading a data directory requires export and restore into a fresh generation. A v0.1.3 reader rejects the new segment header.</li>
-</ol>
-<p>Transactions are refused with cluster mode, synchronous replica receipts, demo mode, and volatile storage.</p>
-<h3 id="changelog-cluster-mode-limits">Cluster-mode limits<a class="anchor" href="#changelog/changelog-cluster-mode-limits">#</a></h3>
-<ul>
-<li><code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>.</li>
-<li>Cluster membership, joint elections, and the file-based leadership harness remain the v0.1.3 model. This release does not add rolling upgrades, multi-node snapshot compaction, or production cross-host HA qualification.</li>
-<li>Asynchronous replicas can still lag acknowledged writes. Fence the former writer before promotion.</li>
-</ul>
-<h3 id="changelog-open-gates">Open gates<a class="anchor" href="#changelog/changelog-open-gates">#</a></h3>
-<p>Do not treat the following as passed:</p>
-<ul>
-<li>Formal paired performance comparison on the owner hardware</li>
-<li>Bounded 500-user desk run described in <a href="https://github.com/etaubman/volts/blob/main/docs/dx-local-screen.md">docs/dx-local-screen.md</a></li>
-<li>Changefeed overhead, both desk scenarios, signed clean-install qualification, and the remaining acceptance cases listed in <a href="https://github.com/etaubman/volts/blob/main/docs/dx-progress.md">docs/dx-progress.md</a></li>
-<li>24-hour soak</li>
-</ul>
-<h4 id="changelog-owner-hardware-results">Owner hardware results<a class="anchor" href="#changelog/changelog-owner-hardware-results">#</a></h4>
-<p>These numbers come from the owner WSL2 PC on 31 Dec 2026. Base is <code>main</code> <code>4acbf139</code>. Each comparison used 7 alternating paired rounds under <code>scripts/roadmap_bench.py</code>, with the flags in <a href="https://github.com/etaubman/volts/blob/main/docs/dx-local-screen.md">docs/dx-local-screen.md</a>. Steps lasted 3 seconds. The reference procedure uses 30-second steps. No comparison with negotiated idle sessions was collected.</p>
-<p><strong>The formal paired performance gate did not pass.</strong></p>
-<p>One-reader volatile p99 at 200,000 writes/s (<code>p1</code>) is the remaining gap:</p>
-<ul>
-<li><a href="https://github.com/etaubman/volts/pull/256">#256</a> at <code>333fff06</code>: dedicated rerun median ratio 1.18 (168 µs versus 142 µs). Across the main run and that rerun, the candidate was slower in 10 of 14 pairs. The main run had 2 of 7 candidate rounds over the 400 µs limit; the base had none.</li>
-<li><code>87e5d71</code>, after the unnegotiated select-loop and ordinary commit-path changes: median ratio 1.110 (182 µs versus 164 µs). The candidate was slower in 6 of 7 rounds.</li>
-<li><code>b3a044e</code>, after boxing the default session extension tables and moving the query counters off the owner cache line: two further 7-round passes. Pooled over those 14 pairs, the median ratio is 1.064. Base median p99 is 170 µs and candidate median p99 is 173 µs, a gap of about 3 µs. The candidate was slower in 8 of 14 pairs. The candidate exceeded 400 µs in 1 of 14 rounds, with a 776 µs spike; the base exceeded 400 µs in 0 of 14 rounds.</li>
-</ul>
-<p>The pooled <code>p1</code> median ratio is still above the 1.05 limit. Throughput on the <code>b3a044e</code> passes was neutral: raw <code>r0</code> 1.004, volatile ten-reader <code>v10</code> 0.996, strict ten-reader <code>d10</code> 1.000, paced ten-reader <code>p10</code> 1.000. Completed trials had zero drops, gaps, duplicates, unresolved publishes, errors, or receipt-audit problems.</p>
-<p>The 500-user desk screen is not qualified.</p>
-<p>At the target rate of 20,000 protected updates/s and 50,000 market updates/s, the load generator could not reach the offered rate even at 50 users. Market quotes stalled on the publisher side regardless of user count.</p>
-<p>At the reduced rate of 5,000 protected and 10,000 market updates/s with 500 users, display p99 was 316 ms, under the 500 ms limit. Access denial, reconnect, and view-move checks passed. 99.1% of protected deliveries arrived. 350 of 500 views reconciled. The same 150 views stalled on every run, so the recovery and final-image gates failed.</p>
-<p>Those 150 views are three of the ten 50-user driver shards. <code>scripts/dx_desk_load.py</code> marks a shard reconciled only when every view in that process matches the independent oracle, and the parent records a timeout if a shard does not finish. The same three shards failing every run is consistent with a driver-process drain timeout. That explanation is unproven. The recorded pass did not identify which shards failed or why <code>current()</code> stayed false, so it remains unresolved whether the stall is in the harness or the broker.</p>
-<p>No 24-hour soak was run.</p>
-<div class="tablewrap"><table><thead><tr><th>Run</th><th>Status</th></tr></thead><tbody>
-<tr><td>Paired performance comparison</td><td>Failed. Throughput on the final candidate was neutral. <code>p1</code> improved from about 11–18% to a pooled median ratio of 1.064, with a remaining gap of about 3 µs and one 776 µs spike in 14 rounds.</td></tr>
-<tr><td>Bounded 500-user desk run</td><td>Not qualified. Target rate was unreachable. Reduced-rate recovery and final-image gates failed on the same 150 views.</td></tr>
-<tr><td>24-hour soak</td><td>Not run</td></tr>
-</tbody></table></div>
-<h3 id="changelog-upgrade-notes">Upgrade notes<a class="anchor" href="#changelog/changelog-upgrade-notes">#</a></h3>
-<p>Follow <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade and rollback</a>. Rehearse on a copy of the data directory. After the first transaction, keep a v0.1.4 or later reader with that directory.</p>
-<p>Upgrade and rollback: <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade-rollback.md</a>.</p></div><div class="pager"><a href="#performance"><small>← Previous</small>Performance</a><a href="#about"><small>Next →</small>About this guide</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#changelog/changelog-v0-2-0-volts-v0-2-0">Volts v0.2.0</a><a href="#changelog/changelog-volts-v0-1-4">Volts v0.1.4</a><hr/><a href="#architecture">System map →</a></aside></section>
+<p>Upgrade and rollback: <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade-rollback.md</a>.</p></div><div class="pager"><a href="#performance"><small>← Previous</small>Performance</a><a href="#about"><small>Next →</small>About this guide</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#changelog/changelog-v0-3-0-volts-v0-3-0">Volts v0.3.0</a><a href="#changelog/changelog-v0-2-0-volts-v0-2-0">Volts v0.2.0</a><hr/><a href="#architecture">System map →</a></aside></section>
 <section class="page articlepage" data-key="about" hidden="" id="page-about"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operations</div><h1 tabindex="-1">About this guide</h1><div class="prose"><p class="lead">Developer documentation for Volts JSON v1 and broker operation.</p>
 
 <h2 id="about-use">How to use the guide<a aria-label="Link to How to use the guide" class="anchor" href="#about/about-use">#</a></h2><p>Use <strong>Ctrl K</strong>, <strong>⌘ K</strong> or the slash key to search chapters, commands and error messages. Select Print to save the current chapter or the full guide. Each chapter and section has a shareable address. Old hashes such as <code>#why-volts</code> and <code>#lab</code> still open the same chapters.</p>
@@ -7009,13 +7030,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <td data-label="Status">In progress</td>
 <td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/286">#286</a>, <a href="https://github.com/etaubman/volts/pull/292">#292</a>, <a href="https://github.com/etaubman/volts/pull/294">#294</a></td>
 </tr>
-<tr data-roadmap-track="perf" data-roadmap-status="Planned">
+<tr data-roadmap-track="perf" data-roadmap-status="In progress">
 <td data-label="Name"><a href="#roadmap/e05">SBE and pluggable codecs</a></td>
 <td data-label="What it gives you">Adds an opt-in native SBE codec and a codec registry. Protobuf is a later adapter under the same registry.</td>
 <td data-label="Track">Enhancements 05–15 · E05</td>
 <td data-label="Phases">P21–P23, S00–S16</td>
-<td data-label="Status">Planned</td>
-<td data-label="PRs">—</td>
+<td data-label="Status">In progress</td>
+<td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/552">#552</a></td>
 </tr>
 <tr data-roadmap-track="perf" data-roadmap-status="Planned">
 <td data-label="Name"><a href="#roadmap/e06">Partitioning and core affinity</a></td>
@@ -7103,7 +7124,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <td data-label="Track">VOLTS Connect</td>
 <td data-label="Phases">F00–F13</td>
 <td data-label="Status">In progress</td>
-<td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/279">#279</a>, <a href="https://github.com/etaubman/volts/pull/280">#280</a>, <a href="https://github.com/etaubman/volts/pull/282">#282</a>, <a href="https://github.com/etaubman/volts/pull/283">#283</a>, <a href="https://github.com/etaubman/volts/pull/303">#303</a>, <a href="https://github.com/etaubman/volts/pull/304">#304</a>, <a href="https://github.com/etaubman/volts/pull/305">#305</a>, <a href="https://github.com/etaubman/volts/pull/306">#306</a></td>
+<td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/279">#279</a>, <a href="https://github.com/etaubman/volts/pull/280">#280</a>, <a href="https://github.com/etaubman/volts/pull/282">#282</a>, <a href="https://github.com/etaubman/volts/pull/283">#283</a>, <a href="https://github.com/etaubman/volts/pull/303">#303</a>, <a href="https://github.com/etaubman/volts/pull/304">#304</a>, <a href="https://github.com/etaubman/volts/pull/305">#305</a>, <a href="https://github.com/etaubman/volts/pull/306">#306</a>, <a href="https://github.com/etaubman/volts/pull/565">#565</a>, <a href="https://github.com/etaubman/volts/pull/568">#568</a>, <a href="https://github.com/etaubman/volts/pull/569">#569</a></td>
 </tr>
 <tr data-roadmap-track="connect" data-roadmap-status="Planned">
 <td data-label="Name"><a href="#roadmap/a01">Apache Kafka · both</a></td>
@@ -7271,12 +7292,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <svg role="img" aria-labelledby="roadmap-diagram-title roadmap-diagram-desc" viewBox="0 0 920 540" width="920" height="540">
 <title id="roadmap-diagram-title">Roadmap execution order</title>
 <desc id="roadmap-diagram-desc">Desk Performance P00–P02 run first. Tracks A–D then run in parallel. VOLTS Connect platform, Kafka and HTTP run in parallel with Desk Performance. Enhancements 05–15 start at P19 after Desk Performance. SBE S00–S16 sit behind the codec_registry capability. The Aeron and SBE adapter waits on F10 and on the SBE S-phases.</desc>
-<text x="16" y="28" fill="currentColor" font-size="13">Desk Performance</text><rect x="16" y="44" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="24" y="62" fill="currentColor" font-size="11">P00–P02 foundation</text><text x="24" y="78" fill="currentColor" font-size="11">Shipped, behind flag</text><rect x="240" y="44" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="248" y="62" fill="currentColor" font-size="11">Track A · P03–P06</text><text x="248" y="78" fill="currentColor" font-size="11">In progress</text><path d="M216 66 H240" fill="none" stroke="currentColor"/><rect x="464" y="44" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="472" y="62" fill="currentColor" font-size="11">Track B · P07–P09</text><text x="472" y="78" fill="currentColor" font-size="11">Shipped, behind flag</text><path d="M440 66 H464" fill="none" stroke="currentColor"/><rect x="688" y="44" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="696" y="62" fill="currentColor" font-size="11">Track C · P10–P13</text><text x="696" y="78" fill="currentColor" font-size="11">In progress</text><path d="M664 66 H688" fill="none" stroke="currentColor"/><rect x="16" y="108" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="24" y="126" fill="currentColor" font-size="11">Track D · P14–P16</text><text x="24" y="142" fill="currentColor" font-size="11">In progress</text><rect x="240" y="108" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="248" y="126" fill="currentColor" font-size="11">P17–P18 integrate</text><text x="248" y="142" fill="currentColor" font-size="11">Planned</text><path d="M216 130 H240" fill="none" stroke="currentColor"/><text x="16" y="196" fill="currentColor" font-size="13">VOLTS Connect</text><rect x="16" y="212" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="24" y="230" fill="currentColor" font-size="11">Platform F00–F13</text><text x="24" y="246" fill="currentColor" font-size="11">In progress</text><rect x="240" y="212" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="248" y="230" fill="currentColor" font-size="11">Kafka A01 · both</text><text x="248" y="246" fill="currentColor" font-size="11">Planned</text><path d="M216 234 H240" fill="none" stroke="currentColor"/><rect x="464" y="212" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="472" y="230" fill="currentColor" font-size="11">HTTP A11 · both</text><text x="472" y="246" fill="currentColor" font-size="11">Planned</text><path d="M440 234 H464" fill="none" stroke="currentColor"/><rect x="688" y="212" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="696" y="230" fill="currentColor" font-size="11">Aeron and SBE A02 · both</text><text x="696" y="246" fill="currentColor" font-size="11">Planned</text><path d="M664 234 H688" fill="none" stroke="currentColor"/><text x="16" y="364" fill="currentColor" font-size="13">Enhancements 05–15</text><rect x="16" y="380" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="24" y="398" fill="currentColor" font-size="11">P19–P20 baseline</text><text x="24" y="414" fill="currentColor" font-size="11">Planned</text><rect x="240" y="380" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="248" y="398" fill="currentColor" font-size="11">E05 codecs · SBE behind capability</text><text x="248" y="414" fill="currentColor" font-size="11">Planned</text><path d="M216 402 H240" fill="none" stroke="currentColor"/><rect x="464" y="380" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="472" y="398" fill="currentColor" font-size="11">E06–E15 in parallel where dependencies allow</text><text x="472" y="414" fill="currentColor" font-size="11">Planned</text><path d="M440 402 H464" fill="none" stroke="currentColor"/><rect x="688" y="380" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="696" y="398" fill="currentColor" font-size="11">P54–P56 integrate</text><text x="696" y="414" fill="currentColor" font-size="11">Planned</text><path d="M664 402 H688" fill="none" stroke="currentColor"/>
+<text x="16" y="28" fill="currentColor" font-size="13">Desk Performance</text><rect x="16" y="44" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="24" y="62" fill="currentColor" font-size="11">P00–P02 foundation</text><text x="24" y="78" fill="currentColor" font-size="11">Shipped, behind flag</text><rect x="240" y="44" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="248" y="62" fill="currentColor" font-size="11">Track A · P03–P06</text><text x="248" y="78" fill="currentColor" font-size="11">In progress</text><path d="M216 66 H240" fill="none" stroke="currentColor"/><rect x="464" y="44" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="472" y="62" fill="currentColor" font-size="11">Track B · P07–P09</text><text x="472" y="78" fill="currentColor" font-size="11">Shipped, behind flag</text><path d="M440 66 H464" fill="none" stroke="currentColor"/><rect x="688" y="44" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="696" y="62" fill="currentColor" font-size="11">Track C · P10–P13</text><text x="696" y="78" fill="currentColor" font-size="11">In progress</text><path d="M664 66 H688" fill="none" stroke="currentColor"/><rect x="16" y="108" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="24" y="126" fill="currentColor" font-size="11">Track D · P14–P16</text><text x="24" y="142" fill="currentColor" font-size="11">In progress</text><rect x="240" y="108" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="248" y="126" fill="currentColor" font-size="11">P17–P18 integrate</text><text x="248" y="142" fill="currentColor" font-size="11">Planned</text><path d="M216 130 H240" fill="none" stroke="currentColor"/><text x="16" y="196" fill="currentColor" font-size="13">VOLTS Connect</text><rect x="16" y="212" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="24" y="230" fill="currentColor" font-size="11">Platform F00–F13</text><text x="24" y="246" fill="currentColor" font-size="11">In progress</text><rect x="240" y="212" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="248" y="230" fill="currentColor" font-size="11">Kafka A01 · both</text><text x="248" y="246" fill="currentColor" font-size="11">Planned</text><path d="M216 234 H240" fill="none" stroke="currentColor"/><rect x="464" y="212" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="472" y="230" fill="currentColor" font-size="11">HTTP A11 · both</text><text x="472" y="246" fill="currentColor" font-size="11">Planned</text><path d="M440 234 H464" fill="none" stroke="currentColor"/><rect x="688" y="212" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="696" y="230" fill="currentColor" font-size="11">Aeron and SBE A02 · both</text><text x="696" y="246" fill="currentColor" font-size="11">Planned</text><path d="M664 234 H688" fill="none" stroke="currentColor"/><text x="16" y="364" fill="currentColor" font-size="13">Enhancements 05–15</text><rect x="16" y="380" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="24" y="398" fill="currentColor" font-size="11">P19–P20 baseline</text><text x="24" y="414" fill="currentColor" font-size="11">Planned</text><rect x="240" y="380" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="248" y="398" fill="currentColor" font-size="11">E05 codecs · SBE behind capability</text><text x="248" y="414" fill="currentColor" font-size="11">In progress</text><path d="M216 402 H240" fill="none" stroke="currentColor"/><rect x="464" y="380" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="472" y="398" fill="currentColor" font-size="11">E06–E15 in parallel where dependencies allow</text><text x="472" y="414" fill="currentColor" font-size="11">Planned</text><path d="M440 402 H464" fill="none" stroke="currentColor"/><rect x="688" y="380" width="200" height="44" rx="3" fill="none" stroke="currentColor"/><text x="696" y="398" fill="currentColor" font-size="11">P54–P56 integrate</text><text x="696" y="414" fill="currentColor" font-size="11">Planned</text><path d="M664 402 H688" fill="none" stroke="currentColor"/>
 </svg>
 <figcaption>Desk Performance, VOLTS Connect and Enhancements 05–15 run as separate tracks. The list below is the same order in text.</figcaption>
 </figure>
 <ol class="roadmap-sequence"><li>Desk Performance P00–P02 run first. Tracks A–D then run in parallel.</li><li>VOLTS Connect platform, Kafka and HTTP run in parallel with Desk Performance.</li><li>Enhancements 05–15 start at P19 after Desk Performance.</li><li>SBE S00–S16 sit behind the codec_registry capability.</li><li>The Aeron and SBE adapter waits on F10 and on the SBE S-phases.</li></ol>
-<ul class="roadmap-lanes"><li><strong>Desk Performance</strong><ol><li>P00–P02 foundation · Shipped, behind flag</li><li>Track A · P03–P06 · In progress</li><li>Track B · P07–P09 · Shipped, behind flag</li><li>Track C · P10–P13 · In progress</li><li>Track D · P14–P16 · In progress</li><li>P17–P18 integrate · Planned</li></ol></li><li><strong>VOLTS Connect</strong><ol><li>Platform F00–F13 · In progress</li><li>Kafka A01 · both · Planned</li><li>HTTP A11 · both · Planned</li><li>Aeron and SBE A02 · both · Planned</li></ol></li><li><strong>Enhancements 05–15</strong><ol><li>P19–P20 baseline · Planned</li><li>E05 codecs · SBE behind capability · Planned</li><li>E06–E15 in parallel where dependencies allow · Planned</li><li>P54–P56 integrate · Planned</li></ol></li></ul>
+<ul class="roadmap-lanes"><li><strong>Desk Performance</strong><ol><li>P00–P02 foundation · Shipped, behind flag</li><li>Track A · P03–P06 · In progress</li><li>Track B · P07–P09 · Shipped, behind flag</li><li>Track C · P10–P13 · In progress</li><li>Track D · P14–P16 · In progress</li><li>P17–P18 integrate · Planned</li></ol></li><li><strong>VOLTS Connect</strong><ol><li>Platform F00–F13 · In progress</li><li>Kafka A01 · both · Planned</li><li>HTTP A11 · both · Planned</li><li>Aeron and SBE A02 · both · Planned</li></ol></li><li><strong>Enhancements 05–15</strong><ol><li>P19–P20 baseline · Planned</li><li>E05 codecs · SBE behind capability · In progress</li><li>E06–E15 in parallel where dependencies allow · Planned</li><li>P54–P56 integrate · Planned</li></ol></li></ul>
 <h2 id="supporting">Foundation and integration phases<a aria-label="Link to Foundation and integration phases" class="anchor" href="#roadmap/supporting">#</a></h2>
 <h2 id="desk-foundation">Desk Performance P00–P02<a aria-label="Link to Desk Performance P00–P02" class="anchor" href="#roadmap/desk-foundation">#</a></h2>
 <div class="tablewrap stack-rows" tabindex="0"><table class="stack-rows-table" id="roadmap-desk-foundation"><thead><tr><th scope="col">Phase</th><th scope="col">Work</th><th scope="col">Requires</th><th scope="col">Status</th><th scope="col">PRs</th></tr></thead><tbody>
@@ -7519,8 +7540,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <div><dt>Opt-in flag</dt><dd><code>codec_registry</code></dd></div>
 <div><dt>Acceptance gates</dt><dd><a href="#roadmap/e05">63 acceptance cases</a></dd></div>
 <div><dt>Measured results</dt><dd>Not yet measured</dd></div>
-<div><dt>Status</dt><dd>Planned</dd></div>
-<div><dt>PRs</dt><dd>—</dd></div>
+<div><dt>Status</dt><dd>In progress</dd></div>
+<div><dt>PRs</dt><dd><a href="https://github.com/etaubman/volts/pull/552">#552</a></dd></div>
 </dl>
 <div class="tablewrap stack-rows" tabindex="0"><table class="stack-rows-table" id="e05-phases"><thead><tr><th scope="col">Phase</th><th scope="col">Work</th><th scope="col">Requires</th><th scope="col">Status</th><th scope="col">PRs</th></tr></thead><tbody>
 <tr>
@@ -8013,7 +8034,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <div><dt>Acceptance gates</dt><dd><a href="#roadmap/connect-platform">28 acceptance cases</a></dd></div>
 <div><dt>Measured results</dt><dd>Not yet measured</dd></div>
 <div><dt>Status</dt><dd>In progress</dd></div>
-<div><dt>PRs</dt><dd><a href="https://github.com/etaubman/volts/pull/279">#279</a>, <a href="https://github.com/etaubman/volts/pull/280">#280</a>, <a href="https://github.com/etaubman/volts/pull/282">#282</a>, <a href="https://github.com/etaubman/volts/pull/283">#283</a>, <a href="https://github.com/etaubman/volts/pull/303">#303</a>, <a href="https://github.com/etaubman/volts/pull/304">#304</a>, <a href="https://github.com/etaubman/volts/pull/305">#305</a>, <a href="https://github.com/etaubman/volts/pull/306">#306</a></dd></div>
+<div><dt>PRs</dt><dd><a href="https://github.com/etaubman/volts/pull/279">#279</a>, <a href="https://github.com/etaubman/volts/pull/280">#280</a>, <a href="https://github.com/etaubman/volts/pull/282">#282</a>, <a href="https://github.com/etaubman/volts/pull/283">#283</a>, <a href="https://github.com/etaubman/volts/pull/303">#303</a>, <a href="https://github.com/etaubman/volts/pull/304">#304</a>, <a href="https://github.com/etaubman/volts/pull/305">#305</a>, <a href="https://github.com/etaubman/volts/pull/306">#306</a>, <a href="https://github.com/etaubman/volts/pull/565">#565</a>, <a href="https://github.com/etaubman/volts/pull/568">#568</a>, <a href="https://github.com/etaubman/volts/pull/569">#569</a></dd></div>
 </dl>
 <div class="tablewrap stack-rows" tabindex="0"><table class="stack-rows-table" id="connect-platform-phases"><thead><tr><th scope="col">Phase</th><th scope="col">Work</th><th scope="col">Requires</th><th scope="col">Status</th><th scope="col">PRs</th></tr></thead><tbody>
 <tr>
@@ -8063,14 +8084,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <td data-label="Work">Bounded runtime and ownership</td>
 <td data-label="Requires">F02 F03 F04 F05</td>
 <td data-label="Status">Shipped, behind flag</td>
-<td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/305">#305</a></td>
+<td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/305">#305</a>, <a href="https://github.com/etaubman/volts/pull/568">#568</a></td>
 </tr>
 <tr>
 <td data-label="Phase">F07</td>
 <td data-label="Work">Operations API, isolation and secure defaults</td>
 <td data-label="Requires">F06</td>
-<td data-label="Status">In progress</td>
-<td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/306">#306</a></td>
+<td data-label="Status">Shipped, behind flag</td>
+<td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/569">#569</a></td>
 </tr>
 <tr>
 <td data-label="Phase">F08</td>
@@ -8097,8 +8118,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <td data-label="Phase">F11</td>
 <td data-label="Work">Connections console and operator CLI</td>
 <td data-label="Requires">F08</td>
-<td data-label="Status">Planned</td>
-<td data-label="PRs">—</td>
+<td data-label="Status">In progress</td>
+<td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/565">#565</a></td>
 </tr>
 <tr>
 <td data-label="Phase">F12</td>

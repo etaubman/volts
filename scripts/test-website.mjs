@@ -242,7 +242,7 @@ try {
       routes.push(path.slice(base.length));
       continue;
     }
-    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.(1\.[34]|2\.0)|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
+    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.(1\.[34]|2\.0|3\.0)|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
     const shaPrefix = path.match(/^https:\/\/github\.com\/etaubman\/volts\/blob\/[0-9a-f]{40}\//);
     const prefix = path.startsWith(base) ? base : (shaPrefix ? shaPrefix[0] : repo + "/blob/main/");
     assert.ok(path.startsWith(prefix), path);
@@ -693,6 +693,7 @@ try {
   assert.equal(overviewRows[1][4], "Shipped, behind flag");
   assert.equal(overviewRows[3][4], "In progress");
   assert.equal(overviewRows[4][0], "SBE and pluggable codecs");
+  assert.equal(overviewRows[4][4], "In progress");
   assert.equal(overviewRows[14][0], "Hardware-aware profiles");
   assert.equal(overviewRows[15][0], "VOLTS Connect platform");
   assert.equal(overviewRows[15][4], "In progress");
@@ -714,11 +715,12 @@ try {
   assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
   await page.selectOption("#roadmap-track", "all");
   await page.selectOption("#roadmap-status", "In progress");
-  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
+  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 5);
   assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(0).innerText(), /Multi-topic publish batching/);
   assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(1).innerText(), /Pre-serialization conflation with viewport batches/);
   assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(2).innerText(), /Shared live queries/);
-  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(3).innerText(), /VOLTS Connect platform/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(3).innerText(), /SBE and pluggable codecs/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(4).innerText(), /VOLTS Connect platform/);
   await page.selectOption("#roadmap-status", "all");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + "#roadmap");
