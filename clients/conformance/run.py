@@ -4,12 +4,12 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import socket
 import signal
-
-from websockets.asyncio.client import connect
+import socket
 import tempfile
 from contextlib import asynccontextmanager, AsyncExitStack
+
+from websockets.asyncio.client import connect
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "clients/fixtures/live.json"
@@ -69,9 +69,11 @@ async def broker(case):
         async with process(*args, cwd=directory, env=env, stdout=asyncio.subprocess.DEVNULL) as child:
             while child.returncode is None:
                 try:
-                    _, writer = await asyncio.open_connection("127.0.0.1", control)
-                    writer.close()
-                    await writer.wait_closed()
+                    # The admin listener may come up before the client socket.
+                    for endpoint in (control, port):
+                        _, writer = await asyncio.open_connection("127.0.0.1", endpoint)
+                        writer.close()
+                        await writer.wait_closed()
                     break
                 except ConnectionRefusedError:
                     await asyncio.sleep(.02)
@@ -132,6 +134,10 @@ async def scenario(command, case):
                 child.stdin.write(b"\n")
                 await child.stdin.drain()
             check(frame, step["expect"], f"step {i}")
+            if "flood" in step:
+                position = frame["cursor"].get("0")
+                if not isinstance(position, str) or not position.isdecimal():
+                    raise AssertionError("missing slow-consumer offset")
 
 
 async def main():
@@ -139,6 +145,8 @@ async def main():
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     cases = json.loads(FIXTURES.read_text())
+    if not cases or not args.command:
+        parser.error("expected nonempty fixture set and adapter command")
     passed = 0
     for name, case in cases.items():
         try:

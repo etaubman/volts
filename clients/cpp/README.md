@@ -1,5 +1,18 @@
 # Volts for C++
 
+## Five-minute quickstart
+
+From the repository root, use a disposable local broker at the URL below. With the broker binary built, start it in another terminal with `target/debug/volts-broker`.
+
+```sh
+cargo build --locked -p volts-ffi
+c++ -std=c++17 clients/cpp/quickstart.cpp -Ltarget/debug -Wl,-rpath,"$PWD/target/debug" -lvolts_ffi -o target/quick-6
+target/quick-6 ws://127.0.0.1:9000/v1/ws
+```
+
+Session::open_streams requires changefeed version 1. Session::next returns an owned frame. The example prints the matching ACK or ERROR. Inspect the JSON code and retryable fields before acting on a refusal. After a disconnect, open a fresh session and subscribe from the last processed bookmark. Never resend an uncertain write automatically. See the [live matrix](../../docs/SDK_CONFORMANCE.md).
+
+
 The [C++17 wrapper](volts.hpp) manages the lifetime of a blocking [C session](../c/README.md). Run the [order example](../../examples/cpp/orders.cpp) from the repository root with a C++17 compiler and the [local broker build tools](../../examples/README.md).
 
 ```sh

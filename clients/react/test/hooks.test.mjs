@@ -3,8 +3,8 @@ import test from "node:test";
 import React, {act, StrictMode} from "react";
 import {renderToString} from "react-dom/server";
 import {create} from "react-test-renderer";
-import {Query, Topic, QueryStore} from "@volts/client";
-import {VoltsProvider, useVoltsQuery, useVoltsReplay, useVoltsRecord, useVoltsMutation} from "../dist/index.js";
+import {Query, Topic, QueryStore, gte, int} from "@volts/client";
+import {VoltsProvider, useVoltsQuery, useVoltsReplay, useVoltsRecord, useVoltsMutation, useVoltsViewport} from "../dist/index.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const h = React.createElement;
@@ -205,44 +205,7 @@ test("paused replay owns no subscription and advances one retained image per ste
 });
 
 test("100 StrictMode reconnect cycles discard revoked rows and retain no routes",async()=>{
-  const routes=new Set(), disconnects=new Set(), live=new Set();
-  let opened=0;
-  async function connection(){
-    const epoch=++opened;
-    const sid="orders";
-    let sequence=0;
-    const owner={
-      session:{
-        onData(fn){routes.add(fn);return ()=>routes.delete(fn);},
-        onDisconnect(fn){disconnects.add(fn);return ()=>disconnects.delete(fn);},
-        async unsubscribe(){live.delete(epoch);}
-      },
-      supports:()=>true,
-      async request(_,msg){
-        assert.equal(msg.op,"SUBSCRIBE_QUERY");
-        live.add(epoch);
-        const accepted={op:"ACCEPTED",sid,epoch,queryRevision:1};
-        route(accepted);
-        return accepted;
-      }
-    };
-    const topic=new Topic(owner,"orders",data=>data);
-    const query=topic.query().limit(1);
-    const route=msg=>{for(const deliver of routes)deliver({sid,epoch,...msg});};
-    const frame=(op,extra={})=>route({op,dseq:String(++sequence),queryRevision:1,
-         cut:{topic:"orders",offset:"1",partition:"0",generation:String(epoch)},...extra});
-    query.watch=()=>new QueryStore(owner,"orders",sid,topic.decode).start("SUBSCRIBE_QUERY",{});
-    return {owner,query,
-      snapshot(){
-        frame("SNAPSHOT_BEGIN");
-        frame("ROWS",{rows:[{key:"restricted",version:"1",data:{qty:1}}]});
-        frame("SNAPSHOT_END",{count:1});
-      },
-      revoke(){live.delete(epoch);route({op:"END",reason:"AUTH_REVOKED",purge:true});},
-      disconnect(){live.delete(epoch);for(const cb of disconnects)cb();},
-      late(){frame("UPSERT",{key:"restricted",version:"1",rank:0,data:{qty:2}});}
-    };
-  }
+  const {routes, disconnects, live, connection} = sessions();
   function Screen({query}){
     const {data,status}=useVoltsQuery(query,{renderMs:16});
     return h("span",null,status+":"+(data[0]?.key??"empty"));
@@ -312,4 +275,131 @@ test("unsettled writes preserve the committed image across display ticks and ign
   assert.equal(view(),"settled/3/100");
   await act(async()=>root.unmount());
   assert.equal(feed.listeners.size,0);
+});
+
+function sessions() {
+  const routes=new Set(), disconnects=new Set(), live=new Set();
+  let opened=0;
+  async function connection(){
+    const epoch=++opened;
+    const sid="orders";
+    let sequence=0;
+    const owner={
+      session:{
+        onData(fn){routes.add(fn);return ()=>routes.delete(fn);},
+        onDisconnect(fn){disconnects.add(fn);return ()=>disconnects.delete(fn);},
+        async unsubscribe(){live.delete(epoch);}
+      },
+      supports:()=>true,
+      async request(_,msg){
+        assert.equal(msg.op,"SUBSCRIBE_QUERY");
+        live.add(epoch);
+        const accepted={op:"ACCEPTED",sid,epoch,queryRevision:1};
+        route(accepted);
+        return accepted;
+      }
+    };
+    const topic=new Topic(owner,"orders",data=>data);
+    const query=topic.query().limit(1);
+    const route=msg=>{for(const deliver of routes)deliver({sid,epoch,...msg});};
+    const frame=(op,extra={})=>route({op,dseq:String(++sequence),queryRevision:1,
+         cut:{topic:"orders",offset:"1",partition:"0",generation:String(epoch)},...extra});
+    query.watch=()=>new QueryStore(owner,"orders",sid,topic.decode).start("SUBSCRIBE_QUERY",{});
+    return {owner,query,
+      begin(key){
+        frame("SNAPSHOT_BEGIN");
+        frame("ROWS",{rows:[{key,version:"1",data:{qty:1}}]});
+      },
+      finish(){frame("SNAPSHOT_END",{count:1});},
+      snapshot(){
+        frame("SNAPSHOT_BEGIN");
+        frame("ROWS",{rows:[{key:"restricted",version:"1",data:{qty:1}}]});
+        frame("SNAPSHOT_END",{count:1});
+      },
+      revoke(){live.delete(epoch);route({op:"END",reason:"AUTH_REVOKED",purge:true});},
+      disconnect(){live.delete(epoch);for(const cb of disconnects)cb();},
+      late(){frame("UPSERT",{key:"restricted",version:"1",rank:0,data:{qty:2}});}
+    };
+  }
+  return {routes, disconnects, live, connection};
+}
+
+test("Q21-01 StrictMode releases a partial snapshot before the same plan remounts", async () => {
+  const {routes, disconnects, live, connection} = sessions();
+  const render = ({query,owner}) => tree(h(Screen,{query}),owner);
+  function Screen({query}) {
+    const {status,data} = useVoltsQuery(query);
+    return h("span",null,[status,...data.map(r=>r.key)].join(":"));
+  }
+  let root;
+  const text = () => root.root.findByType("span").children[0];
+  const old = await connection();
+  await act(async () => { root = create(render(old)); });
+  await act(async () => old.begin("old"));
+  assert.equal(text(),"snapshotting");
+  assert.deepEqual([...live],[1]);
+  await act(async () => root.unmount());
+  assert.deepEqual([routes.size,disconnects.size,live.size],[0,0,0]);
+  const current = await connection();
+  await act(async () => { root = create(render(current)); });
+  await act(async () => { current.begin("current"); old.finish(); });
+  assert.equal(text(),"snapshotting");
+  await act(async () => current.finish());
+  assert.equal(text(),"live:current");
+  assert.deepEqual([...live],[2]);
+  await act(async () => root.unmount());
+  assert.deepEqual([routes.size,disconnects.size,live.size],[0,0,0]);
+});
+
+test("Q21-02 two independent viewports withstand 100 sort/filter intents per second", async t => {
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const stores = [];
+  const late = [];
+  t.mock.method(Query.prototype,"watch",async function () {
+    const {plan} = this.describePlan();
+    const store = source();
+    stores.push(store);
+    store.move = async (offset, limit) => {
+      const order = plan.sort[0].dir;
+      const filtered = plan.filter !== undefined;
+      const keys = Array.from({length:20},(_,i)=>i).filter(i=>!filtered || i>=10);
+      if (order==="desc") keys.reverse();
+      store.send({state:"live",revision:2,rows:keys.slice(offset,offset+limit).map(key=>({key:String(key)}))});
+    };
+    const listen = store.listen;
+    store.listen = callback => {
+      late.push(callback);
+      return listen(callback);
+    };
+    return store;
+  });
+  function View({intent,second}) {
+    const reverse = Boolean(intent%2) !== second;
+    let query = orders.query().orderBy("qty",reverse ? "desc" : "asc");
+    if (intent%4>=2) query = query.where(gte("qty",int(10n)));
+    const view = useVoltsViewport(query,{offset:intent%7,limit:3});
+    return h("span",null,view.data.map(row=>row.key).join(","));
+  }
+  const both = intent => tree(h("div",null,...[false,true].map(second=>h(View,{intent,second,key:String(second)}))));
+  let root;
+  await act(async()=>{root=create(both(0));});
+  for(let i=0;i<100;i++) {
+    await act(async()=>root.update(both(i)));
+    await act(async()=>t.mock.timers.tick(10));
+  }
+  await act(async()=>t.mock.timers.tick(40));
+  const values=()=>root.root.findAllByType("span").map(s=>s.children[0]);
+  // Intent 99 selects qty >= 10, offset one in opposite orders.
+  assert.deepEqual(values(),["18,17,16","11,12,13"]);
+  assert.equal(stores.length,200);
+  await act(async()=>{
+    for (const store of stores.slice(0,-2)) {
+      assert.equal(store.listeners.size,0);
+      store.send({state:"live",revision:99,rows:[{key:"obsolete"}]});
+    }
+    for(const callback of late.reverse()) callback();
+  });
+  assert.deepEqual(values(),["18,17,16","11,12,13"]);
+  await act(async()=>root.unmount());
+  for(const store of stores) assert.deepEqual([store.listeners.size,store.closes],[0,1]);
 });
