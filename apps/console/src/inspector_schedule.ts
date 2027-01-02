@@ -16,6 +16,10 @@ export class InspectorAutoRender {
     private readonly isPanelVisible: () => boolean,
   ) {}
 
+  clear(): void {
+    this.pending = null;
+  }
+
   noteAuto(msg: WireMessage): void {
     this.pending = msg;
     if (this.scheduled) {

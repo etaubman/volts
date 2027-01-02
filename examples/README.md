@@ -15,6 +15,10 @@ Start with one reading and two observations. The publisher gets an `ACK` with a 
 
 Run commands from the repository root on Linux with Bash, [Rustup](https://rustup.rs/) and a C toolchain such as Debian's `build-essential`. The [pinned toolchain](../rust-toolchain.toml) and build dependencies download on first use. The [launcher](../crates/volts-broker/examples/sdk.rs) starts a fresh in-memory broker on a free loopback port, runs one client and shuts down. It opens no admin port. You can leave your usual broker running.
 
+## Check prerequisites before building
+
+Run `./examples/run --check python snapshot` for a local report or `./examples/run --check --json python snapshot` for machine-readable output. Use Linux, Bash 5 and GNU coreutils. Each tool probe has a two-second limit. The checker uses the catalog, reports the first failing phase and returns its exit code. It starts no broker and installs nothing. Cache checks indicate presence only. A successful check still needs a separate example run to verify the interaction.
+
 ## Pick a starting point
 
 Each SDK has five runnable programs. Start with `readings` to follow a single reading. Use `publish` to inspect a receipt or `filter-exit` to see a row leave a view. The [JavaScript walkthrough](#javascript) shows the underlying WebSocket messages.

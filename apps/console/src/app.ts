@@ -1,11 +1,19 @@
+import { wireConnections } from "./connections/inspection.js";
 import {
   VoltsSession,
+  VoltsError,
   type WireMessage,
   type WireRow,
   SnapshotEpoch,
   allWindowStats,
   type TradeEvent,
 } from "@volts/client";
+import { GridSubscriptions } from "./subscriptions.js";
+import { OrderPin, observeOrder, renderComparison, type Observation } from "./order_pin.js";
+import { wireRecipes } from "./recipe.js";
+import { wireWatch } from "./watch.js";
+import { wireSchemaPanel } from "./schema_panel.js";
+import { scope } from "./watchlist.js";
 import StoreWorker from "./worker?worker";
 import { brokerConfig } from "./config.js";
 import { BatchedFlush } from "./batch.js";
@@ -52,8 +60,6 @@ import {
 import { queueMonitorRows } from "./queue_rows.js";
 import {
   summarizeWireMessage,
-  tapeFrameIdentity,
-  tapeRowKey,
 } from "./tape_summary.js";
 import { onSessionClose } from "./session_hooks.js";
 import {
@@ -98,6 +104,7 @@ const JOINED_UI_LIMIT = 200;
 const adminBase = brokerConfig.adminBase;
 
 type TapeRow = {
+  ordinal: number;
   t: number;
   op: string;
   topic: string;
@@ -209,6 +216,7 @@ export function bootConsole(): void {
   // separate SDK reducer and batches wire frames before reporting progress.
   const worker = new StoreWorker();
   const workerBridge = new ConsoleWorkerBridge(worker, (stats) => {
+    if (wsLinkState !== "connected" || !subscriptions?.active) return;
     statusEl.textContent = `live · rev ${stats.revision} · ${latencyMs}ms`;
     statusEl.classList.add("ok");
   });
@@ -218,6 +226,7 @@ export function bootConsole(): void {
   let sqlResultGeneration = 0;
   const inspectorAuto = new InspectorAutoRender(
     (msg) => {
+      if (pin?.comparison) return;
       const theme = resolvedTheme(themeMode);
       inspectorEl.innerHTML = renderInspectorBody(msg, theme);
     },
@@ -226,10 +235,43 @@ export function bootConsole(): void {
       !document.querySelector(".workspace")?.classList.contains("inspector-closed"),
   );
   let sow = new SnapshotEpoch();
+  const subscriptionNotice = document.getElementById("subscription-notice")!;
+  const updateWatch = wireWatch();
+  const previewButton = document.querySelector<HTMLButtonElement>("#filter-preview")!;
+  const applyButton = document.querySelector<HTMLButtonElement>("#filter-apply")!;
+  const cancelButton = document.querySelector<HTMLButtonElement>("#filter-cancel")!;
+  const refreshButton = document.querySelector<HTMLButtonElement>("#filter-refresh")!;
+  const acceptedLabel = document.getElementById("accepted-filter")!;
+  let subscriptions: GridSubscriptions | undefined;
+  const symbols = document.querySelector<HTMLInputElement>("#watch-symbols")!;
+  let acceptedScope = scope(filterInput.value, "");
+  let draftScope = acceptedScope;
+  let acceptedFilter = acceptedScope.where;
   let session: VoltsSession | undefined;
+  let ordinal = 0;
+  const displayedRows = new Map<string, WireRow>();
+  let displayedPosition = "unknown";
+  let displayedSid: string | undefined;
+  let displayedEpoch: number | undefined;
   const tapeBuffer = new RingBuffer<TapeRow>(TAPE_CAP);
   let tapeFrozen: TapeRow[] | null = null;
   let tapePaused = false;
+  let frozenAt = 0;
+  const tapeGap = document.getElementById("tape-gap")!;
+
+  function freezeTape() {
+    if (tapeFrozen) return;
+    frozenAt = ordinal;
+    tapeFrozen = tapeBuffer.snapshot();
+    tapeGap.textContent = "";
+  }
+
+  function releaseTape() {
+    if (!tapeFrozen || livePaused || tapePaused) return;
+    tapeFrozen = null;
+    const missed = ordinal - frozenAt - TAPE_CAP;
+    if (missed > 0) tapeGap.textContent = "Tape truncated · " + missed + " missed during pause";
+  }
   let livePaused = false;
   let activeTopic = "events";
   let lastMetrics: Record<string, unknown> | null = null;
@@ -303,6 +345,7 @@ export function bootConsole(): void {
     }
     adminFetchAbort?.abort();
     adminFetchAbort = new AbortController();
+    subscriptions?.dispose();
     session?.close();
     session = undefined;
     reconnectAttempt = 0;
@@ -319,6 +362,8 @@ export function bootConsole(): void {
     topicMsgCounts.clear();
     topicDrops.clear();
     tapeBuffer.clear();
+    frozenAt = ordinal;
+    tapeGap.textContent = "";
     tapeFrozen = null;
     livePaused = tapePaused = false;
     tapePauseBtn.disabled = false;
@@ -520,6 +565,7 @@ export function bootConsole(): void {
         { label: "Go: Topics & SOW", action: () => showPanel("panel-sow") },
         { label: "Go: Subscribers", action: () => showPanel("panel-subscribers") },
         { label: "Go: Views & Joins", action: () => showPanel("panel-joins") },
+        { label: "Go: Schemas", action: () => showPanel("panel-schema") },
         { label: "Go: SQL Studio", action: () => showPanel("panel-sql") },
         { label: "Go: Queues & DLQ", action: () => showPanel("panel-queues") },
         { label: "Go: Demo & Load", action: () => showPanel("panel-demo") },
@@ -537,10 +583,8 @@ export function bootConsole(): void {
           label: `Topic: ${topic}`,
           keywords: topic,
           action: () => {
-            activeTopic = topic;
-            topicSelect.value = topic;
+            selectTopic(topic);
             showPanel("panel-sow");
-            void connect();
           },
         };
       });
@@ -639,6 +683,35 @@ export function bootConsole(): void {
   let lastQueueRows: ReturnType<typeof queueMonitorRows> = [];
   let lastMetricDisplayRows: ReturnType<typeof filterMetricRows> = [];
 
+  let keyboardOrder: string | undefined;
+  let keyboardTape: string | undefined;
+  for (const body of [gridBody, tapeBody]) {
+    body.addEventListener("keydown", ev => {
+      const rows = Array.from(body.querySelectorAll<HTMLTableRowElement>("tr[data-key]"));
+      if (!rows.length) return;
+      const index = rows.findIndex(row => row.classList.contains("kbd-focus"));
+      let next: number;
+      switch (ev.key) {
+        case "Home": next = 0; break;
+        case "End": next = rows.length - 1; break;
+        case "ArrowDown": next = Math.min(index + 1, rows.length - 1); break;
+        case "ArrowUp": next = Math.max(index - 1, 0); break;
+        case "Enter":
+          ev.preventDefault();
+          rows[Math.max(index, 0)].click();
+          if (!orderTools.hidden && !pin) pinButton.focus();
+          return;
+        default: return;
+      }
+      ev.preventDefault();
+      rows[index]?.classList.remove("kbd-focus");
+      if (body === gridBody) keyboardOrder = rows[next].dataset.key;
+      else keyboardTape = rows[next].dataset.key;
+      rows[next].classList.add("kbd-focus");
+      rows[next].scrollIntoView?.({ block: "nearest" });
+    });
+  }
+
   function wireTapeDelegation(): void {
     if (tapeClickBound) {
       return;
@@ -679,8 +752,7 @@ export function bootConsole(): void {
 
   function syncTapeRowKeys(slice: TapeRow[]): void {
     for (const r of slice) {
-      const identity = tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t);
-      tapeRowByKey.set(tapeRowKey(r.t, r.op, identity), r);
+      tapeRowByKey.set(String(r.ordinal), r);
     }
   }
 
@@ -730,12 +802,11 @@ export function bootConsole(): void {
     patchTableBody(
       tapeBody,
       slice.map((r, i) => {
-        const identity = tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t);
-        const rowKey = tapeRowKey(r.t, r.op, identity);
+        const rowKey = String(r.ordinal);
         const prev = i > 0 ? slice[i - 1] : undefined;
         return {
           key: rowKey,
-          className: r.op === "ERROR" ? "tape-row-error" : "",
+          className: [r.op === "ERROR" ? "tape-row-error" : "", rowKey === keyboardTape ? "kbd-focus" : ""].join(" ").trim(),
           cellsHtml: liveTapeCells(r, prev),
         };
       }),
@@ -744,13 +815,15 @@ export function bootConsole(): void {
   }
 
   function syncPanelLiveBadges(): void {
-    const tapeLive = !tapePaused && !livePaused;
-    liveTapeBadge?.classList.toggle("live", tapeLive);
-    liveTapeBadge?.classList.toggle("paused", !tapeLive);
-    liveTapeBadge && (liveTapeBadge.textContent = tapeLive ? "LIVE" : "PAUSED");
-    sowLiveBadge?.classList.toggle("live", !livePaused);
-    sowLiveBadge?.classList.toggle("paused", livePaused);
-    sowLiveBadge && (sowLiveBadge.textContent = livePaused ? "PAUSED" : "LIVE");
+    const live = wsLinkState === "connected" && !!subscriptions?.active;
+    for (const badge of [liveIndicator, liveTapeBadge, sowLiveBadge]) {
+      if (!badge) continue;
+      const paused = livePaused || (badge === liveTapeBadge && tapePaused);
+      const label = !live ? "STALE" : paused ? "PAUSED" : "LIVE";
+      if (badge.textContent !== label) badge.textContent = label;
+      badge.classList.toggle("live", label === "LIVE");
+      badge.classList.toggle("paused", label !== "LIVE");
+    }
   }
 
   function paintGrid(): void {
@@ -760,7 +833,7 @@ export function bootConsole(): void {
       sowGridCellCache.clear();
       sowGridSearchNorm = normQ;
     }
-    const subscriptionFilter = filterInput.value.trim();
+    const subscriptionFilter = acceptedFilter.trim();
     const { visible } = collectVisibleSowRows(
       sow.rows as Map<string, WireRow>,
       normQ,
@@ -775,6 +848,11 @@ export function bootConsole(): void {
       selectedSowKey,
       sowGridCellCache,
     );
+    displayedRows.clear();
+    displayedSid = subscriptions?.active?.sid;
+    displayedEpoch = subscriptions?.active?.epoch;
+    displayedPosition = subscriptions?.active?.position ?? "unknown";
+    for (const item of visible) displayedRows.set(item.key, sow.rows.get(item.key)!);
     if (!visible.length) {
       const filterActive = Boolean(subscriptionFilter || searchQ.trim());
       const kind = classifyStreamEmpty({
@@ -788,6 +866,8 @@ export function bootConsole(): void {
       gridBody.innerHTML = streamEmptyRowHtml(5, kind, activeTopic, filterLabel);
       return;
     }
+    const focused = visible.find(row => row.key === keyboardOrder);
+    if (focused) focused.className += " kbd-focus";
     patchTableBody(gridBody, visible);
   }
 
@@ -799,16 +879,21 @@ export function bootConsole(): void {
         return;
       }
       selectedSowKey = tr.dataset.key;
-      const row = sow.rows.get(selectedSowKey);
+      const row = displayedRows.get(selectedSowKey);
       if (row) {
         openInspector();
         setInspector({
           op: "ROWS",
+          topic: activeTopic,
+          sid: displayedSid,
+          epoch: displayedEpoch,
+          offset: displayedPosition,
+          version: row.version,
           key: row.key,
           data: row.data,
         } as WireMessage);
       }
-      paintGrid();
+      if (!livePaused) paintGrid();
     });
   }
 
@@ -1003,8 +1088,7 @@ export function bootConsole(): void {
   }
 
   function activateOverviewTopic(topic: string): void {
-    activeTopic = topic;
-    topicSelect.value = activeTopic;
+    selectTopic(topic);
     const row = lastOverviewTopicRows.find((r) => r.topic === topic);
     openInspector();
     if (row) {
@@ -1063,7 +1147,100 @@ export function bootConsole(): void {
     brokerQueueTelemetry.textContent = lines.join("\n");
   }
 
+  const orderTools = document.getElementById("order-tools")!;
+  const orderStatus = document.getElementById("order-status")!;
+  const pinButton = document.querySelector<HTMLButtonElement>("#order-pin")!;
+  const compareButton = document.querySelector<HTMLButtonElement>("#order-compare")!;
+  const copyDiff = document.querySelector<HTMLButtonElement>("#order-copy")!;
+  const followButton = document.querySelector<HTMLButtonElement>("#order-follow")!;
+  let selectedOrder: Observation | undefined;
+  let pin: OrderPin | undefined;
+
+  function clearOrder(): void {
+    selectedOrder = pin = undefined;
+    lastInspectorMsg = null;
+    inspectorAuto.clear();
+    inspectorEl.replaceChildren();
+    inspectorEl.classList.remove("comparing");
+    orderTools.hidden = true;
+    orderStatus.textContent = "";
+    inspectorCopyBtn.hidden = false;
+    compareButton.disabled = copyDiff.disabled = true;
+    pinButton.disabled = false;
+  }
+
+  function clearOrderContext(): void {
+    clearOrder();
+    displayedRows.clear();
+    keyboardOrder = keyboardTape = undefined;
+    tapeRowByKey.clear();
+    tapeBuffer.clear();
+    frozenAt = ordinal;
+    tapeGap.textContent = "";
+    tapeFrozen = livePaused || tapePaused ? [] : null;
+    tapeBody.replaceChildren();
+    overviewTapeBody.replaceChildren();
+  }
+
+  pinButton.addEventListener("click", () => {
+    if (!selectedOrder) return;
+    try {
+      pin = new OrderPin(selectedOrder);
+      for (const entry of tapeBuffer.toArray()) pin.observe(entry.raw);
+      pinButton.disabled = true;
+      inspectorCopyBtn.hidden = true;
+      compareButton.disabled = false;
+      orderStatus.textContent = `Pinned · ${selectedOrder.key} at ${selectedOrder.position}`;
+      compareButton.focus();
+    } catch (error) {
+      orderStatus.textContent = (error as Error).message;
+    }
+  });
+
+  compareButton.addEventListener("click", () => {
+    const current = subscriptions?.active;
+    if (!pin || !current || pin.image.sid !== current.sid || pin.image.epoch !== current.epoch ||
+        pin.image.topic !== activeTopic) return;
+    try {
+      const diff = pin.compare(current.grid.rows.get(pin.image.key), current.position);
+      inspectorEl.classList.add("comparing");
+      inspectorEl.innerHTML = renderComparison(diff);
+      copyDiff.disabled = false;
+      orderStatus.textContent = diff.reason ?? (diff.changes.length === 1 ? "1 changed field" : `${diff.changes.length} changed fields`);
+    } catch (error) {
+      copyDiff.disabled = true;
+      inspectorEl.replaceChildren();
+      orderStatus.textContent = (error as Error).message;
+    }
+  });
+  copyDiff.addEventListener("click", async () => {
+    const diff = pin?.comparison;
+    if (!diff) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(diff, null, 2));
+      if (pin?.comparison === diff) orderStatus.textContent = "Diff copied";
+    } catch {
+      if (pin?.comparison === diff) orderStatus.textContent = "Clipboard unavailable";
+    }
+  });
+  followButton.addEventListener("click", () => {
+    const key = selectedOrder?.key;
+    clearOrder();
+    const row = key && subscriptions?.active?.grid.rows.get(key);
+    if (row) setInspector({ op: "ROWS", ...row, offset: subscriptions?.active?.position }, false);
+    else inspectorEl.textContent = "Following incoming events";
+    document.getElementById("inspector-close")?.focus();
+  });
+
   function setInspector(msg: WireMessage, immediate = true): void {
+    if (pin || (!immediate && selectedOrder)) return;
+    if (immediate) {
+      const current = subscriptions?.active;
+      selectedOrder = current && msg.sid === current.sid && msg.epoch === current.epoch
+        ? observeOrder(msg, activeTopic) : undefined;
+      orderTools.hidden = !selectedOrder;
+      orderStatus.textContent = selectedOrder ? "Selected · automatic follow paused" : "";
+    }
     lastInspectorMsg = msg;
     if (immediate) {
       inspectorAuto.renderExplicit(msg);
@@ -1101,13 +1278,11 @@ export function bootConsole(): void {
   }
 
   function handleMessage(msg: WireMessage): void {
+    pin?.observe(msg);
     const op = String(msg.op);
     const boundary =
       op === "SNAPSHOT_BEGIN" || op === "SNAPSHOT_END" || op === "REPLAY_BEGIN";
-    workerBridge.enqueue(msg, boundary);
-    // Apply every frame before honoring display pause. ROWS stays staged until
-    // SNAPSHOT_END swaps the grid, even when the pause spans that boundary.
-    sow.apply(msg);
+    if (op !== "SNAPSHOT_END") workerBridge.enqueue(msg, boundary);
     if (op === "SNAPSHOT_END") {
       sowGridCellCache.clear();
     } else if (msg.key && (op === "UPSERT" || op === "REMOVE" || op === "DELTA")) {
@@ -1122,6 +1297,7 @@ export function bootConsole(): void {
     }
 
     tapeBuffer.push({
+      ordinal: ++ordinal,
       t: Date.now(),
       op,
       topic: msgTopic,
@@ -1757,7 +1933,7 @@ export function bootConsole(): void {
     }
     const delay = Math.min(30_000, 1000 * 2 ** reconnectAttempt);
     reconnectAttempt += 1;
-    statusEl.textContent = `↻ ${Math.round(delay / 1000)}s`;
+    statusEl.textContent = `Offline · ↻ ${Math.round(delay / 1000)}s`;
     statusEl.classList.add("reconnecting");
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -1782,12 +1958,18 @@ export function bootConsole(): void {
     // Assign the replacement before calling close. The old session may still
     // finish opening, deliver queued frames or fire a late close. All three
     // paths check ownership before touching the display or scheduling a retry.
+    clearOrderContext();
+    subscriptions?.dispose();
+    subscriptions = undefined;
+    showSubscription("Connecting…");
+    workerBridge.reset();
     session = current;
     previous?.close();
     wsLinkState = "connecting";
     statusEl.textContent = "connecting…";
     statusEl.classList.remove("ok", "warn", "err", "reconnecting");
     paintClusterTopology();
+    syncPanelLiveBadges();
     connectStarted = performance.now();
     try {
       await current.open();
@@ -1802,17 +1984,76 @@ export function bootConsole(): void {
       paintClusterTopology();
       // Register the reader before SUBSCRIBE so an immediate snapshot can
       // deliver its opening boundary as soon as the request reaches the broker.
+      const owner = subscriptions = new GridSubscriptions(current, activeTopic, (message) => {
+        const active = owner.active;
+        if (!active) {
+          if (pin || selectedOrder) clearOrder();
+          statusEl.textContent = "Connected · stale";
+          statusEl.classList.remove("ok");
+        }
+        if (active && active.grid !== sow) {
+          statusEl.textContent = "Connected";
+          statusEl.classList.add("ok");
+          clearOrderContext();
+          sow = active.grid;
+          if (draftScope.where === active.where) acceptedScope = draftScope;
+          acceptedFilter = active.where;
+          selectedSowKey = "";
+          sowGridCellCache.clear();
+          workerBridge.reset();
+          const { sid, epoch } = active;
+          workerBridge.enqueue({ op: "SNAPSHOT_BEGIN", sid, epoch, cut: sow.snapshotCut() }, true);
+          const rows = Array.from(sow.rows.values());
+          for (let i = 0; i < rows.length; i += 256) {
+            workerBridge.enqueue({ op: "ROWS", sid, epoch, rows: rows.slice(i, i + 256) });
+          }
+          workerBridge.enqueue({ op: "SNAPSHOT_END", sid, epoch }, true);
+          if (!livePaused) paintGrid();
+        }
+        showSubscription(message);
+        syncPanelLiveBadges();
+        uiFlush.schedule();
+      });
       current.onData((msg: WireMessage) => {
         if (session !== current) return;
         try {
-          handleMessage(msg);
+          const wasActive = owner.active;
+          const candidate = owner.pending;
+          const forward = owner.receive(msg);
+          const code = String(msg.code ?? msg.reason ?? "");
+          const denied = (msg.op === "ERROR" || msg.op === "END") &&
+            /DENIED|AUTH_|FORBIDDEN|PERMISSION|NOT_ENTITLED|POLICY_CHANGED/.test(code);
+          const refusedPreview = candidate?.preview &&
+            (msg.sid === candidate.sid || msg.rid === candidate.sid);
+          if (denied && (!refusedPreview || /AUTH_|POLICY_CHANGED/.test(code))) {
+            owner.dispose();
+            clearOrderContext();
+            sow = new SnapshotEpoch();
+            sowGridCellCache.clear();
+            gridBody.replaceChildren();
+            workerBridge.reset();
+            tradeEvents.length = 0;
+            tradeEventsRevision++;
+            analyticsSummary.textContent = "";
+            showSubscription("Access lost · " + code);
+            syncPanelLiveBadges();
+            current.close();
+            return;
+          }
+          if (wasActive && !owner.active) clearOrderContext();
+          if (forward) handleMessage(msg);
         } catch {
-          // Keep the socket reader active if processing a single frame fails.
+          subscriptionNotice.textContent = "Could not process delivery · reconnecting";
+          current.close();
         }
       });
       onSessionClose(current, () => {
         if (session !== current) return;
+        clearOrderContext();
+        owner.dispose();
+        if (!subscriptionNotice.textContent?.startsWith("Access lost")) showSubscription("Disconnected · preview cleared");
         wsLinkState = "disconnected";
+        syncPanelLiveBadges();
         statusEl.textContent = "disconnected";
         statusEl.classList.remove("ok");
         statusEl.classList.add("warn");
@@ -1820,9 +2061,12 @@ export function bootConsole(): void {
         uiFlush.schedule();
         scheduleReconnect();
       });
-      await resubscribe();
-    } catch {
+      owner.request(acceptedFilter);
+    } catch (error) {
       if (session !== current) return;
+      if (error instanceof VoltsError) {
+        subscriptionNotice.textContent = "Broker error · " + String(error.frame.code ?? error.frame.op);
+      }
       wsLinkState = "error";
       statusEl.textContent = "connect failed";
       statusEl.classList.add("err");
@@ -1832,21 +2076,38 @@ export function bootConsole(): void {
     }
   }
 
-  // send() resolves on the first correlated reply, including ERROR. Only a
-  // subsequent SNAPSHOT_END makes the new grid visible. Reusing this sid on
-  // an active session can produce a duplicate subscription error.
-  async function resubscribe(): Promise<void> {
-    if (!session) {
+  function showSubscription(message: string): void {
+    schemaContext(subscriptions?.active ? wsUrl : "", activeTopic);
+    updateWatch(subscriptions?.active ? wsUrl : "", activeTopic, acceptedFilter);
+    const candidate = subscriptions?.pending;
+    const ready = !!candidate?.preview && candidate.grid.isComplete();
+    applyButton.disabled = !ready || livePaused;
+    cancelButton.disabled = !candidate?.preview;
+    refreshButton.hidden = !subscriptions?.canRefresh || !subscriptions.active;
+    acceptedLabel.textContent = `${subscriptions?.active ? "Live" : "Last filter"} · ${acceptedFilter || "All rows"}`;
+    subscriptionNotice.classList.toggle("ready", ready);
+    subscriptionNotice.textContent = message || "Edit the expression and preview its effect before applying.";
+  }
+
+  function previewFilter(): void {
+    if (!subscriptions || !session?.connected) {
+      showSubscription("Disconnected · wait for reconnect");
       return;
     }
-    await session.send({
-      op: "SUBSCRIBE",
-      rid: "ui-sub",
-      sid: "console",
-      topic: activeTopic,
-      mode: "snapshot_live",
-      where: filterInput.value,
-    });
+    try {
+      draftScope = scope(filterInput.value, symbols.value);
+      subscriptions.request(draftScope.where, true);
+    } catch (error) {
+      cancelPreview();
+      showSubscription((error as Error).message);
+    }
+  }
+
+  function cancelPreview(): void {
+    if (!subscriptions?.pending?.preview && !subscriptions?.canRefresh) return;
+    subscriptions.canRefresh = false;
+    subscriptions.cancel();
+    showSubscription("Preview cancelled");
   }
 
   function exportSql(fmt: "csv" | "json"): void {
@@ -1914,6 +2175,7 @@ export function bootConsole(): void {
   updateThemeToggleUi();
   closeInspector();
   wireEndpoints();
+  wireConnections(location.search);
   wireNavigation();
   const viewsPinInput = document.getElementById("views-pin-refresh") as HTMLInputElement | null;
   if (viewsPinInput) {
@@ -1935,17 +2197,13 @@ export function bootConsole(): void {
   // both controls have resumed, regardless of the order of the clicks.
   function toggleLivePause(): void {
     livePaused = !livePaused;
+    applyButton.disabled = livePaused || !subscriptions?.pending?.grid.isComplete();
+    applyButton.title = livePaused ? "Resume to apply" : "";
     applyPauseToggleButton(livePauseToggle, livePaused);
     if (livePaused) {
-      tapeFrozen ??= tapeBuffer.snapshot();
-      liveIndicator.textContent = "PAUSED";
-      liveIndicator.classList.remove("live");
-      liveIndicator.classList.add("paused");
+      freezeTape();
     } else {
-      if (!tapePaused) tapeFrozen = null;
-      liveIndicator.textContent = "LIVE";
-      liveIndicator.classList.add("live");
-      liveIndicator.classList.remove("paused");
+      releaseTape();
       uiFlush.flushNow();
       if (lastInspectorMsg) {
         inspectorAuto.renderIfVisible(lastInspectorMsg);
@@ -2026,8 +2284,7 @@ export function bootConsole(): void {
         return;
       }
       const topic = tr.dataset.key;
-      activeTopic = topic;
-      topicSelect.value = topic;
+      selectTopic(topic);
       const row = mergeOverviewTopics(lastMonitor?.sowTopics ?? [], topicMsgCounts, topicDrops).find(
         (r) => r.topic === topic,
       );
@@ -2041,14 +2298,14 @@ export function bootConsole(): void {
 
   tapePauseBtn.addEventListener("click", () => {
     tapePaused = true;
-    tapeFrozen ??= tapeBuffer.snapshot();
+    freezeTape();
     tapePauseBtn.disabled = true;
     tapeResumeBtn.disabled = false;
     syncPanelLiveBadges();
   });
   tapeResumeBtn.addEventListener("click", () => {
     tapePaused = false;
-    if (!livePaused) tapeFrozen = null;
+    releaseTape();
     tapePauseBtn.disabled = false;
     tapeResumeBtn.disabled = true;
     paintTape();
@@ -2056,20 +2313,40 @@ export function bootConsole(): void {
   });
 
   reconnectBtn.addEventListener("click", () => void connect());
-  document.getElementById("filter-apply")?.addEventListener("click", () => void resubscribe());
+  previewButton.addEventListener("click", previewFilter);
+  filterInput.addEventListener("input", cancelPreview);
+  symbols.addEventListener("input", cancelPreview);
+  applyButton.addEventListener("click", () => {
+    if (!livePaused && subscriptions?.apply()) previewButton.focus();
+  });
+  cancelButton.addEventListener("click", () => {
+    cancelPreview();
+    filterInput.value = acceptedScope.base;
+    symbols.value = acceptedScope.symbols;
+    previewButton.focus();
+  });
+  refreshButton.addEventListener("click", () => subscriptions?.refresh(draftScope.where));
   document.querySelectorAll(".chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       const f = chip.getAttribute("data-filter");
       if (f) {
         filterInput.value = f;
-        void resubscribe();
+        previewFilter();
       }
     });
   });
+  function selectTopic(topic: string): void {
+    if (topic === activeTopic) return;
+    topicSelect.value = topic;
+    topicSelect.dispatchEvent(new Event("change"));
+  }
+
   topicSelect.addEventListener("change", () => {
     activeTopic = topicSelect.value;
     totalMsgsOnActiveTopic = 0;
     sow = new SnapshotEpoch();
+    sowGridCellCache.clear();
+    paintGrid();
     void connect();
     viewsTopicGeneration = "";
     viewsFetchInflight = null;
@@ -2082,6 +2359,8 @@ export function bootConsole(): void {
     }
   });
 
+  const schemaContext = wireSchemaPanel();
+  wireRecipes();
   wireSqlPresets();
   sqlInput.addEventListener("input", () => updateSqlEditorStatus());
   sqlInput.addEventListener("keydown", (ev) => {
@@ -2114,7 +2393,7 @@ export function bootConsole(): void {
   streamFilterInput?.addEventListener("input", () => uiFlush.schedule());
   const inspectorCopyBtn = document.getElementById("inspector-copy-json") as HTMLButtonElement;
   inspectorCopyBtn?.addEventListener("click", async () => {
-    if (!lastInspectorMsg) {
+    if (!lastInspectorMsg || pin) {
       return;
     }
     const text = JSON.stringify(lastInspectorMsg, null, 2);
@@ -2198,7 +2477,6 @@ export function bootConsole(): void {
       activateOverviewTopic(key);
       if (ev.shiftKey) {
         showPanel("panel-sow");
-        void connect();
       }
     },
     (key) => {
@@ -2248,24 +2526,21 @@ export function bootConsole(): void {
       void connect();
     } else if (kind === "reset-sow-filter") {
       filterInput.value = "";
+      symbols.value = "";
       if (streamFilterInput) {
         streamFilterInput.value = "";
       }
       if (sowGridSearch) {
         sowGridSearch.value = "";
       }
-      void resubscribe();
+      previewFilter();
       uiFlush.schedule();
     }
   });
 
   function findTapeByRowKey(rowKey: string): TapeRow | undefined {
     const rows = tapeFrozen ?? tapeBuffer.toArray();
-    return rows.find(
-      (r) =>
-        tapeRowKey(r.t, r.op, tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t)) ===
-        rowKey,
-    );
+    return rows.find(r => String(r.ordinal) === rowKey);
   }
 
   subscribersTableBody.addEventListener("click", (ev) => {
