@@ -308,9 +308,33 @@ pub const PERSIST_DEBOUNCE: Duration = Duration::from_millis(250);
 #[derive(Debug, Default)]
 pub struct ServicePersistTracker {
     last_saved: Mutex<Option<ServiceRevisionVector>>,
+    // One temporary filename per data directory. Hold this lock through
+    // rename and revision publication, never across an async engine read.
+    writer: Mutex<u64>,
 }
 
 impl ServicePersistTracker {
+    fn generation(&self) -> u64 {
+        *crate::sync::lock_unpoisoned(&self.writer)
+    }
+
+    fn publish_capture(
+        &self,
+        generation: u64,
+        path: &std::path::Path,
+        snap: &crate::durable_service::ServiceSnapshot,
+        revision: ServiceRevisionVector,
+    ) -> io::Result<bool> {
+        let mut writer = crate::sync::lock_unpoisoned(&self.writer);
+        if *writer != generation {
+            return Ok(false);
+        }
+        persist_service_snapshot(path, snap)?;
+        self.record_saved(revision);
+        *writer += 1;
+        Ok(true)
+    }
+
     pub fn record_saved(&self, rev: ServiceRevisionVector) {
         *crate::sync::lock_unpoisoned(&self.last_saved) = Some(rev);
     }
@@ -386,13 +410,14 @@ pub(crate) async fn capture_service_revision(
 async fn persist_app_state(
     state: &AppState,
     engine: &SharedEngine,
-    tracker: &ServicePersistTracker,
+    tracker: &Arc<ServicePersistTracker>,
 ) -> io::Result<()> {
     let Some(ref data_dir) = state.data_dir else {
         return Ok(());
     };
     const MAX_CAPTURE_RETRIES: usize = 8;
     for _ in 0..MAX_CAPTURE_RETRIES {
+        let generation = tracker.generation();
         let rev_before = capture_service_revision(state, engine).await;
         if tracker
             .last_saved()
@@ -412,11 +437,17 @@ async fn persist_app_state(
             continue;
         }
         let path = service_snapshot_path(data_dir);
-        tokio::task::spawn_blocking(move || persist_service_snapshot(&path, &snap))
-            .await
-            .map_err(io::Error::other)??;
-        tracker.record_saved(rev_before);
-        return Ok(());
+        let writer = tracker.clone();
+        let published = tokio::task::spawn_blocking(move || {
+            writer.publish_capture(generation, &path, &snap, rev_before)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        if published {
+            return Ok(());
+        }
+        // Another writer won during capture. Re-read the current revision
+        // instead of replacing its snapshot with stale bytes.
     }
     Err(io::Error::other(
         "service snapshot revision advanced during capture; retry on next debounce",
@@ -430,6 +461,9 @@ pub fn save_service_state_if_changed(
     data_dir: &std::path::Path,
     tracker: &ServicePersistTracker,
 ) -> io::Result<bool> {
+    // Invalidate pending captures even on an unchanged final revision.
+    let mut writer = crate::sync::lock_unpoisoned(&tracker.writer);
+    *writer += 1;
     let cut = engine.committed_offset();
     let checksum = engine.restore_live_views_checksum(cut);
     if engine.durable_lane().is_some() {
@@ -535,6 +569,35 @@ mod tests {
         write(&mut good_topic, 1);
         until("the next one", || written() == 3).await;
         assert_eq!(good.uncheckpointed_entries(), 0);
+    }
+
+    #[test]
+    fn background_capture_cannot_replace_shutdown_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = service_snapshot_path(dir.path());
+        let tracker = ServicePersistTracker::default();
+        let service = crate::service_state::ServiceState::default();
+        let engine = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            Arc::new(Counters::default()),
+            1024,
+            16,
+            64,
+        );
+        let generation = tracker.generation();
+        let stale = service.to_snapshot("older");
+        let revision = stale.revision_vector();
+        assert!(save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap());
+        let final_bytes = std::fs::read(&path).unwrap();
+        let final_revision = tracker.last_saved().unwrap();
+        assert_ne!(revision, final_revision);
+        assert!(!tracker
+            .publish_capture(generation, &path, &stale, revision)
+            .unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), final_bytes);
+        assert_eq!(tracker.last_saved(), Some(final_revision));
     }
 
     #[test]

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe" package="org.volts.sbe" id="42" version="1" byteOrder="littleEndian">
+  <types>
+    <composite name="messageHeader">
+      <type name="blockLength" primitiveType="uint16"/>
+      <type name="templateId" primitiveType="uint16"/>
+      <type name="schemaId" primitiveType="uint16"/>
+      <type name="version" primitiveType="uint16"/>
+    </composite>
+    <type name="Symbol" primitiveType="char" length="16" characterEncoding="US-ASCII"/>
+    <type name="Price" primitiveType="int64" minValue="-999999999999999999" maxValue="999999999999999999" description="Scale 4"/>
+    <type name="Size" primitiveType="uint64" maxValue="18446744073709551615"/>
+    <type name="EventTime" primitiveType="int64" minValue="-9223372036854775808"/>
+    <enum name="Status" encodingType="uint8">
+      <validValue name="OPEN">1</validValue>
+      <validValue name="FILLED">2</validValue>
+      <validValue name="CANCELED">3</validValue>
+      <validValue name="REJECTED">4</validValue>
+    </enum>
+  </types>
+  <sbe:message name="Quote" id="1" blockLength="41">
+    <field name="symbol" id="1" type="Symbol" offset="0"/>
+    <field name="price" id="2" type="Price" offset="16"/>
+    <field name="size" id="3" type="Size" offset="24"/>
+    <field name="eventTime" id="4" type="EventTime" offset="32"/>
+    <field name="status" id="5" type="Status" offset="40"/>
+  </sbe:message>
+</sbe:messageSchema>

@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/contract",
+    "crates/store",
+    "crates/runtime",
+    "crates/volts-io",
+    "crates/codecs",
+    "crates/control",
+    "testkit",
+    "cli",
+]
+
+[workspace.package]
+version = "0.0.0-f1"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/etaubman/volts"
+
+[workspace.dependencies]
+connect-contract = { path = "crates/contract" }
+connect-store = { path = "crates/store" }
+connect-codecs = { path = "crates/codecs" }
+connect-volts-io = { path = "crates/volts-io" }
+connect-runtime = { path = "crates/runtime" }
+connect-control = { path = "crates/control" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["raw_value", "arbitrary_precision"] }
+sha2 = "0.10"
+hex = "0.4"
+thiserror = "2.0"
+volts-protocol = { path = "../crates/volts-protocol" }
+tokio = { version = "1.43", features = ["rt", "macros", "net", "time", "io-util"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = "0.3.31"

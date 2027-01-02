@@ -1,5 +1,17 @@
 # Volts for Java
 
+## Five-minute quickstart
+
+From the repository root, use a disposable local broker at the URL below. With the broker binary built, start it in another terminal with `target/debug/volts-broker`.
+
+```sh
+bash clients/java/build.sh
+java -cp 'target/java/*' clients/java/Quickstart.java ws://127.0.0.1:9000/v1/ws
+```
+
+Use JDK 17 or later. The example prints the PATCH outcome. Inspect BrokerException.frame on refusal and keep draining outstanding batch members with receiveFrame(). After a disconnect, open a fresh session and subscribe from the last processed bookmark. Never resend an uncertain write automatically. See the [live matrix](../../docs/SDK_CONFORMANCE.md).
+
+
 Use `VoltsSession` for one blocking caller or `VoltsPipelinedSession` for concurrent publishing and subscription routing with the JDK WebSocket client and Gson. Run the [order example](../../examples/java/FirstOrder.java) from the repository root with JDK 17+, curl, `sha256sum` or `shasum`, and the [local broker build tools](../../examples/README.md).
 
 ```sh
@@ -103,6 +115,34 @@ The SDK never retries writes automatically. Reconcile a timed-out write before r
 
 ## Tests and coverage
 
-`./clients/java/test.sh` uses an ephemeral loopback listener to verify the WebSocket upgrade, HELLO and fragmented messages. Scripted frames exercise subscription ordering, inbox limits, deadlines and malformed replies. The standalone `src/VoltsWireConformance.java` checks the golden binary fixture and rejects corrupt variants. Live sessions use [JSON WebSockets](../../docs/protocol.md).
+`./clients/java/test.sh` uses an ephemeral loopback listener to verify the WebSocket upgrade, HELLO and fragmented messages. Scripted frames exercise subscription ordering, inbox limits, deadlines and malformed replies. The standalone `src/VoltsWireConformance.java` checks the golden binary fixture and rejects corrupt variants. Default sessions use [JSON WebSockets](../../docs/protocol.md).
 
 For coverage of the client JAR, run `./clients/java/test.sh --coverage` with JDK 17 or 21. The script downloads and verifies JaCoCo 0.8.13 on first use. Open `target/coverage/java/html/index.html` or read `target/coverage/java/coverage.xml`. The separate fixture checker is outside the JAR.
+
+## Experimental SBE and Protobuf
+
+Choose `NativeSession.Profile.SBE` or `NativeSession.Profile.PROTOBUF` and supply the approved fingerprint and generation. The [blocking native client](src/volts/client/NativeSession.java) requires an exact subprotocol, WELCOME and binding match. Use one handle per connection. The final argument is an optional bearer token.
+
+```java
+import volts.client.NativeSession;
+import volts.wire.NativeWire;
+
+// Supply the matching URI, schema fingerprint and encoded quote in a method.
+var settings = new NativeSession(uri, NativeSession.Profile.SBE, "quotes", 1, fingerprint, null);
+try (var pub = settings.publisher(NativeWire.Floor.DURABLE)) {
+    var receipt = pub.publish("ACME", quoteBytes, "desk-7", 1, null);
+    System.out.println(Long.toUnsignedString(receipt.offset()));
+}
+```
+
+Use the journaled quote manifest for a durable write. Pass a `wss://` URI for TLS with the JDK's configured trust store. The `native` peer in the [test harness](../../scripts/test-native-clients.py) uses a private temporary test certificate. Use the application CA in deployment.
+
+The final argument of `publish` is an optional expected version. Send an empty byte array to delete by key. A failed or interrupted call can leave a committed write. Reopen the publisher and reconcile with the original bytes, expected version and producer tuple. Inspect `VoltsSession.BrokerException.frame` for a broker error. A conflicting retry reports `SEQUENCE_CONFLICT`. A malformed or missing receipt, a retryable error or an unknown outcome prevents further writes on that handle.
+
+Use `settings.subscriber(null, predicate)` for a snapshot followed by live changes or pass the last applied offset as the first argument for replay. Use `subscriber.receive()` for a ten-second wait or `subscriber.receive(Duration.ofSeconds(30))` for a longer one. Heartbeats do not extend the deadline. Reconnect and rebind after a timeout or an interrupted stream. Inspect boundary events before installing a snapshot. Every row owns its body. Decode it with the matching application schema. Use `Long.toUnsignedString` when displaying unsigned 64-bit values.
+
+[NativePeer.java](native/NativePeer.java) uses independently generated SBE and Protobuf classes. The [generator and live test recipe](../../spec/sbe/v1/README.md) produces `target/sbe/volts-quote.jar` with those classes and sample schemas using a separate JDK 21 build. The normal Java SDK and its [scripted session tests](tests/NativeSessionTest.java) target release 17.
+
+### Fixed SBE handoff profile
+
+Select `volts.sbe.v1` with `NativeSession.fixedSbe(uri, topic, generation, layoutHash, layout, token)`. Build `NativeSession.FixedLayout` with the manifest hash, schema ID, template ID, version and block length from your approved descriptor. Each delivered row also exposes `previousVersion()` and `ingestNs()`. The [AAPL bid/ask example](../../spec/sbe/v1/fixed.md) uses the applied floor. The same profile supports DURABLE on journaled topics.

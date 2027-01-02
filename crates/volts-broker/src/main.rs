@@ -91,16 +91,16 @@ struct Cli {
     /// Allow local transactions and atomic WAL shipping to upgraded durable replicas.
     #[arg(long)]
     transactions: bool,
-    /// Offer independent-topic publish after explicit negotiation. Off by default.
+    /// Reserve independent-topic publish. Off by default. Does not advertise the capability until the mode works.
     #[arg(long)]
     multi_topic_publish: bool,
-    /// Offer event-driven DX wakeups. Off by default.
+    /// Reserve event-driven DX wakeups. Off by default. Does not change the 20 ms poll until the mode works.
     #[arg(long)]
     dx_commit_wake: bool,
-    /// Offer latest-state viewport batches. Requires --dx-commit-wake. Off by default.
+    /// Reserve latest-state viewport batches. Requires --dx-commit-wake. Off by default. Does not advertise the capability until the mode works.
     #[arg(long)]
     dx_view_batches: bool,
-    /// Offer shared live query plans. Requires --dx-commit-wake. Off by default.
+    /// Reserve shared live query plans. Requires --dx-commit-wake. Off by default. Does not advertise sharing until the mode works.
     #[arg(long)]
     dx_share_plans: bool,
     /// Compare shared plans without serving shared output. Requires --dx-share-plans. Off by default.
@@ -112,6 +112,34 @@ struct Cli {
     /// Bind one topic to a manifest, repeat once per topic.
     #[arg(long, value_name = "FILE")]
     topic_manifest: Vec<std::path::PathBuf>,
+    /// Enable native WebSocket profiles for operator-bound topics.
+    #[arg(long, requires = "codec_layout")]
+    codec_registry: bool,
+    /// Versioned layout JSON sidecar for a matching --topic-manifest. Repeat per topic.
+    #[arg(long, requires = "codec_registry")]
+    codec_layout: Vec<std::path::PathBuf>,
+    /// Also accept the experimental Protobuf profile on layouts declaring it.
+    #[arg(long, requires = "codec_registry")]
+    enable_protobuf: bool,
+    /// Dedicated journaled native root. Never point an R2 writer at it.
+    #[arg(long, requires = "codec_registry", conflicts_with = "data_dir")]
+    native_data_dir: Option<std::path::PathBuf>,
+    /// Activate a new, empty native data root. Omit this on restart.
+    #[arg(
+        long,
+        requires = "native_data_dir",
+        conflicts_with = "native_read_only"
+    )]
+    create_native_root: bool,
+    /// Allow authorized JSON business access to mapped native topics.
+    #[arg(long, requires = "codec_registry")]
+    native_mixed: bool,
+    /// Suppress native WebSocket negotiation on a recovery reader.
+    #[arg(long, requires = "native_read_only")]
+    native_no_bind: bool,
+    /// Recover existing native state and refuse all native writes.
+    #[arg(long, requires = "native_data_dir")]
+    native_read_only: bool,
     /// PEM certificate chain for TLS on the WebSocket listener (or `VOLTS_TLS_CERT`);
     /// reloaded when the file changes or on `POST /admin/v1/tls/reload`.
     #[arg(long, value_name = "PATH", requires = "tls_key")]
@@ -285,6 +313,21 @@ async fn main() -> anyhow::Result<()> {
     config.desk_performance.dx_view_batches = cli.dx_view_batches;
     config.desk_performance.dx_share_plans = cli.dx_share_plans;
     config.desk_performance.dx_plan_shadow = cli.dx_plan_shadow;
+    config.codec_registry = cli.codec_registry;
+    config.enable_protobuf = cli.enable_protobuf;
+    config.native_data_dir = cli.native_data_dir;
+    config.native_read_only = cli.native_read_only;
+    config.native_no_bind = cli.native_no_bind;
+    config.native_mixed = cli.native_mixed;
+    config.create_native_root = cli.create_native_root;
+    for path in cli.codec_layout {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)?
+            .take(65537)
+            .read_to_end(&mut bytes)?;
+        config.codec_layouts.push(bytes);
+    }
     for path in cli.topic_manifest {
         use std::io::Read;
         let mut data = Vec::new();
@@ -425,7 +468,7 @@ async fn main() -> anyhow::Result<()> {
         r = admin => r??,
         r = ws => r??,
     }
-    if cli.data_dir.is_some() {
+    if cli.data_dir.is_some() || config.native_data_dir.is_some() {
         runtime.persist_for_shutdown().await?;
     }
     volts_broker::stage_trace::global_log_summary();

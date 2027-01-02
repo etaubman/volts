@@ -1,0 +1,3 @@
+cargo test --manifest-path connect/Cargo.toml -p connect-volts-io --locked
+7 unit tests passed
+live_strict_publish_requires_durable_floor passed against target/release/volts-broker with --data-dir and VOLTS_WAL_SYNC_MODE=inline

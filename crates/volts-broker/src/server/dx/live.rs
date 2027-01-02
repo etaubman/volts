@@ -1,7 +1,8 @@
 //! Retained-log views. No additional indexing or listeners on the publish path.
 use super::*;
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, AtomicUsize};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use volts_model::RetainedEntry;
 
@@ -28,6 +29,10 @@ pub(in crate::server) struct Streams {
     pub(in crate::server) handles: HashMap<String, Handle>,
     epochs: Arc<AtomicU32>,
     output: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    protected: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    market: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    queued_bytes: Arc<AtomicUsize>,
+    split_output: bool,
 }
 pub(in crate::server) struct Handle {
     opening: Option<String>,
@@ -48,6 +53,8 @@ pub(in crate::server) struct Batch {
     epoch: u32,
     frames: Vec<Value>,
     closed: bool,
+    bytes: usize,
+    sequenced: bool,
 }
 fn allocate_epoch(epochs: &AtomicU32) -> Result<u32, Fault> {
     epochs
@@ -57,8 +64,63 @@ fn allocate_epoch(epochs: &AtomicU32) -> Result<u32, Fault> {
 }
 
 impl Streams {
+    fn ensure_output(&mut self, split: bool) {
+        self.split_output = split;
+        if split {
+            if self.protected.is_none() {
+                self.protected = Some(mpsc::channel(4));
+            }
+            if self.market.is_none() {
+                self.market = Some(mpsc::channel(4));
+            }
+        } else if self.output.is_none() {
+            self.output = Some(mpsc::channel(4));
+        }
+    }
+
+    fn sink_for(&self, feed: bool) -> mpsc::Sender<Batch> {
+        if self.split_output {
+            if feed {
+                self.protected.as_ref().expect("protected queue").0.clone()
+            } else {
+                self.market.as_ref().expect("market queue").0.clone()
+            }
+        } else {
+            self.output.as_ref().expect("output queue").0.clone()
+        }
+    }
+
     pub(in crate::server) async fn receive(&mut self) -> Option<Batch> {
-        self.output.as_mut()?.1.recv().await
+        if self.split_output {
+            if let Some((_, rx)) = self.protected.as_mut() {
+                if let Ok(batch) = rx.try_recv() {
+                    self.release_bytes(batch.bytes);
+                    return Some(batch);
+                }
+            }
+            let batch = match (self.protected.as_mut(), self.market.as_mut()) {
+                (Some((_, protected)), Some((_, market))) => {
+                    tokio::select! {
+                        biased;
+                        batch = protected.recv() => batch,
+                        batch = market.recv() => batch,
+                    }
+                }
+                (Some((_, protected)), None) => protected.recv().await,
+                (None, Some((_, market))) => market.recv().await,
+                (None, None) => None,
+            }?;
+            self.release_bytes(batch.bytes);
+            return Some(batch);
+        }
+        let batch = self.output.as_mut()?.1.recv().await?;
+        self.release_bytes(batch.bytes);
+        Some(batch)
+    }
+
+    fn release_bytes(&self, bytes: usize) {
+        self.queued_bytes
+            .fetch_sub(bytes.min(self.queued_bytes.load(Relaxed)), Relaxed);
     }
 }
 
@@ -138,6 +200,7 @@ impl Session {
             }
             self.feed_value(&frame).await;
         }
+        let _ = batch.sequenced;
         if batch.closed {
             self.dx.live.handles.remove(&batch.sid);
         }
@@ -262,11 +325,9 @@ impl Session {
         let policy = self.state.auth.revision();
         let streams = &mut self.dx.live;
         let epoch = allocate_epoch(&streams.epochs)?;
-        let sink = streams
-            .output
-            .get_or_insert_with(|| mpsc::channel(4))
-            .0
-            .clone();
+        streams.ensure_output(self.state.desk_performance.dx_commit_wake);
+        let sink = streams.sink_for(cap == FEED);
+        let queued_bytes = streams.queued_bytes.clone();
         let (tx, commands) = mpsc::channel(2);
         let shadow = shadow_context(
             &self.state,
@@ -304,6 +365,11 @@ impl Session {
             source: req.clone(),
             policy,
             shadow,
+            commit_wake: self.state.desk_performance.dx_commit_wake,
+            wake: None,
+            wake_mode: false,
+            queued_bytes,
+            fairness: self.state.desk_performance.dx_commit_wake,
         };
         let task = tokio::spawn(async move {
             if let Err(reason) = stream.run(req.clone(), commands).await {
@@ -357,6 +423,11 @@ struct Stream {
     source: Value,
     policy: u64,
     shadow: Option<ShadowAttach>,
+    commit_wake: bool,
+    wake: Option<crate::commit_signal::CommitWakeReceiver>,
+    wake_mode: bool,
+    queued_bytes: Arc<AtomicUsize>,
+    fairness: bool,
 }
 
 struct ShadowAttach {
@@ -698,12 +769,21 @@ impl Stream {
                 return Err(BUDGET);
             }
         }
+        if self.fairness {
+            let queued = self.queued_bytes.load(Relaxed);
+            if queued.saturating_add(bytes) > BYTES {
+                return Err(BUDGET);
+            }
+            self.queued_bytes.fetch_add(bytes, Relaxed);
+        }
         self.sink
             .send(Batch {
                 sid: self.sid.clone(),
                 epoch,
                 frames,
                 closed,
+                bytes,
+                sequenced: false,
             })
             .await
             .map_err(|_| DONE)
@@ -1008,6 +1088,23 @@ impl Stream {
             ensure(req.get("start").is_none() || req["start"] == "snapshot")?;
         }
         let deadline = integer(&req, "deadlineMs", 2000, 10000)?;
+        self.wake_mode = self.commit_wake
+            && matches!(
+                req["op"].as_str(),
+                Some("SUBSCRIBE_QUERY" | "SUBSCRIBE_CHANGES")
+            )
+            && self.join.is_none()
+            && self.buckets.is_none()
+            && self.groups.is_none();
+        crate::desk_performance::sample_live(
+            &self.generation,
+            self.offset,
+            if self.wake_mode { "wake" } else { "poll" },
+            true,
+        );
+        if self.wake_mode {
+            self.register_wake().await?;
+        }
         timeout_at(
             Instant::now() + Duration::from_millis(deadline),
             self.snapshot(),
@@ -1081,28 +1178,155 @@ impl Stream {
             self.append_snapshot(&mut frames);
         }
         self.send(frames, false).await?;
+        if self.wake_mode {
+            self.run_wake(&mut plan, is_feed, aggregate, &mut edits)
+                .await
+        } else {
+            self.run_poll(&mut plan, is_feed, aggregate, &mut edits)
+                .await
+        }
+    }
+
+    async fn register_wake(&mut self) -> Result<(), Fault> {
+        let mut owner = self.engine.write().await;
+        let (rx, head) = owner.register_commit_wake();
+        if head.invalidated {
+            return Err(GAP);
+        }
+        self.wake = Some(rx);
+        Ok(())
+    }
+
+    async fn run_poll(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
         let mut clock = tokio::time::interval(Duration::from_millis(20));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 _=clock.tick()=>{
                     if self.share_authoritative() && !is_feed {
-                        self.advance_shared(&plan).await?
+                        self.advance_shared(plan).await?
                     } else {
-                        self.advance(&plan,is_feed).await?
+                        self.advance(plan, is_feed).await?
                     }
                 },
                 command=edits.recv()=>{
-                    let Some(command)=command else{return Ok(())};
-                    if is_feed||aggregate||self.join.is_some()||self.buckets.is_some(){self.send(vec![error(command["rid"].as_str().ok_or(BAD)?,BAD)],false).await?;continue}
-                    let rid=command["rid"].as_str().ok_or(BAD)?;
-                    if let Err(code)=self.modify(&command,&mut plan).await{
-                        self.send(vec![error(rid,code)],false).await?;
-                        if !matches!(code,BAD|CONFLICT|"NOT_ENTITLED") {return Err(code)}
+                    if command.is_none() {
+                        return Ok(());
                     }
+                    self.handle_edit(command, plan, is_feed, aggregate).await?;
                 }
             }
         }
+    }
+
+    async fn run_wake(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
+        loop {
+            self.drain_behind(plan, is_feed, aggregate, edits).await?;
+            let observed = {
+                let rx = self.wake.as_mut().ok_or(GAP)?;
+                rx.mark_seen()
+            };
+            if observed.invalidated || observed.generation != self.generation {
+                return Err(GAP);
+            }
+            if self.behind().await? {
+                continue;
+            }
+            enum WakeEvent {
+                Head(Result<crate::commit_signal::CommitHead, crate::commit_signal::CommitHead>),
+                Edit(Option<Value>),
+            }
+            let event = {
+                let rx = self.wake.as_mut().ok_or(GAP)?;
+                tokio::select! {
+                    changed = rx.changed() => WakeEvent::Head(changed),
+                    command = edits.recv() => WakeEvent::Edit(command),
+                }
+            };
+            match event {
+                WakeEvent::Head(changed) => {
+                    let head = changed.map_err(|_| GAP)?;
+                    if head.invalidated || head.generation != self.generation {
+                        return Err(GAP);
+                    }
+                }
+                WakeEvent::Edit(command) => {
+                    if command.is_none() {
+                        return Ok(());
+                    }
+                    self.handle_edit(command, plan, is_feed, aggregate).await?;
+                }
+            }
+        }
+    }
+
+    async fn drain_behind(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
+        loop {
+            if let Ok(command) = edits.try_recv() {
+                self.handle_edit(Some(command), plan, is_feed, aggregate)
+                    .await?;
+            }
+            if !self.behind().await? {
+                return Ok(());
+            }
+            if self.share_authoritative() && !is_feed {
+                self.advance_shared(plan).await?;
+            } else {
+                self.advance(plan, is_feed).await?;
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn behind(&self) -> Result<bool, Fault> {
+        let owner = self.engine.read().await;
+        if owner.generation != self.generation || owner.committed_offset() < self.offset {
+            return Err(GAP);
+        }
+        Ok(owner.committed_offset() > self.offset)
+    }
+
+    async fn handle_edit(
+        &mut self,
+        command: Option<Value>,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+    ) -> Result<(), Fault> {
+        let Some(command) = command else {
+            return Ok(());
+        };
+        if is_feed || aggregate || self.join.is_some() || self.buckets.is_some() {
+            self.send(vec![error(command["rid"].as_str().ok_or(BAD)?, BAD)], false)
+                .await?;
+            return Ok(());
+        }
+        let rid = command["rid"].as_str().ok_or(BAD)?;
+        if let Err(code) = self.modify(&command, plan).await {
+            self.send(vec![error(rid, code)], false).await?;
+            if !matches!(code, BAD | CONFLICT | "NOT_ENTITLED") {
+                return Err(code);
+            }
+        }
+        Ok(())
     }
 
     fn append_snapshot(&mut self, frames: &mut Vec<Value>) {
@@ -1149,6 +1373,17 @@ impl Stream {
         };
         if self.share_authoritative() {
             self.advance_shared(plan).await?;
+        } else if self.fairness {
+            let target = self.engine.read().await.committed_offset();
+            let mut spins = 0;
+            while self.offset < target && spins < 10_000 {
+                let before = self.offset;
+                self.advance(plan, false).await?;
+                if self.offset == before {
+                    break;
+                }
+                spins += 1;
+            }
         } else {
             self.advance(plan, false).await?;
         }

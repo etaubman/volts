@@ -1,0 +1,11 @@
+manifestVersion: 1
+topic: md.quotes
+schemaId: trading.quote
+schemaVersion: 1.0.0
+mode: memory
+key: symbol
+fields:
+  symbol: {type: string, required: true, immutable: true, maxLength: 8}
+  bid: {type: decimal, required: true, precision: 18, scale: 6, wire: decimal-string}
+  ask: {type: decimal, required: true, precision: 18, scale: 6, wire: decimal-string}
+  eventTime: {type: timestamp-ns, required: true, wire: decimal-string}

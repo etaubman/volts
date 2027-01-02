@@ -1,0 +1,12 @@
+manifestVersion: 1
+topic: quotes
+schemaId: trading.quote
+schemaVersion: 1.0.0
+mode: journaled
+key: symbol
+fields:
+  symbol: {type: string, required: true, immutable: true, maxLength: 16}
+  price: {type: decimal, precision: 18, scale: 4, wire: decimal-string, required: true}
+  size: {type: uint64, wire: decimal-string, required: true}
+  eventTime: {type: timestamp-ns, wire: decimal-string, required: true}
+  status: {type: enum, required: true, values: [OPEN, FILLED, CANCELED, REJECTED]}

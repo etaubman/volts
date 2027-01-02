@@ -923,17 +923,48 @@ struct StagedCommit {
     expiration: Option<Duration>,
 }
 
+#[derive(Debug)]
+enum Input {
+    Json(StateMutation),
+    #[cfg(feature = "native-codecs")]
+    Native(crate::native::Write, tokio::sync::OwnedRwLockReadGuard<()>),
+}
+
+impl Input {
+    fn key(&self) -> Option<&str> {
+        match self {
+            Self::Json(m) => m.key(),
+            #[cfg(feature = "native-codecs")]
+            Self::Native(n, _) => Some(&n.key),
+        }
+    }
+}
+
 /// A client write checked and shaped before the topic is locked for it.
 #[derive(Debug)]
 pub struct PreparedWrite {
     pub(crate) if_absent: bool,
-    mutation: StateMutation,
+    mutation: Input,
     data: Option<Value>,
     expiration: Option<Duration>,
     encoded: Option<EncodedReplace>,
 }
 
 impl PreparedWrite {
+    #[cfg(feature = "native-codecs")]
+    pub(crate) fn native(
+        write: crate::native::Write,
+        admission: tokio::sync::OwnedRwLockReadGuard<()>,
+    ) -> Self {
+        Self {
+            mutation: Input::Native(write, admission),
+            data: None,
+            expiration: None,
+            encoded: None,
+            if_absent: false,
+        }
+    }
+
     /// `expiration` is the per-message SOW expiration.
     pub fn publish(
         key: String,
@@ -970,7 +1001,7 @@ impl PreparedWrite {
             }
         };
         Ok(Self {
-            mutation,
+            mutation: Input::Json(mutation),
             data,
             expiration,
             encoded: None,
@@ -998,7 +1029,7 @@ impl PreparedWrite {
             },
         };
         Self {
-            mutation,
+            mutation: Input::Json(mutation),
             data: None,
             expiration: None,
             encoded: None,
@@ -1013,8 +1044,8 @@ impl PreparedWrite {
             return 0;
         }
         let row = match &self.mutation {
-            StateMutation::Replace(row) => row,
-            StateMutation::ReplaceIf { row, .. } => row,
+            Input::Json(StateMutation::Replace(row)) => row,
+            Input::Json(StateMutation::ReplaceIf { row, .. }) => row,
             _ => return 0,
         };
         let Some(Value::Object(body)) = self.data.as_ref() else {
@@ -1066,7 +1097,7 @@ impl PreparedWrite {
         if self.if_absent {
             return 0;
         }
-        let StateMutation::Replace(row) = &self.mutation else {
+        let Input::Json(StateMutation::Replace(row)) = &self.mutation else {
             return 0;
         };
         if self.encoded.is_some() || !matches!(self.data, Some(Value::Object(_))) {
@@ -1089,8 +1120,8 @@ impl PreparedWrite {
 
     pub(crate) fn i5_may_speculate(&self) -> bool {
         let row = match &self.mutation {
-            StateMutation::Replace(row) => row,
-            StateMutation::ReplaceIf { row, .. } => row,
+            Input::Json(StateMutation::Replace(row)) => row,
+            Input::Json(StateMutation::ReplaceIf { row, .. }) => row,
             _ => return false,
         };
         let Some(Value::Object(body)) = self.data.as_ref() else {
@@ -1735,6 +1766,8 @@ struct SubSlot {
 /// and drive the returned [`SnapshotScan`] in steps. Release the lock between
 /// steps and before rendering frames or waiting for network I/O.
 pub struct Engine {
+    #[cfg(feature = "native-codecs")]
+    pub(crate) native: Option<Box<crate::native::Owner>>,
     pub state: OracleState,
     pub generation: String,
     pub topic_name: String,
@@ -1819,6 +1852,8 @@ pub struct Engine {
     direct_wire_shape_count: u32,
     /// Set when [`Self::direct_wire_shape_count`] is exactly one.
     direct_wire_shape_only: Option<usize>,
+    /// Lazy complete-cut signal. Created on first DX commit-wake registration.
+    commit_wake: crate::commit_signal::EngineCommitWake,
     /// Optional application schema. Absent on the default publish path.
     pub(crate) topic_schema: Option<Arc<volts_schema::manifest::Compiled>>,
     /// Retained transaction ranges keyed by their final offset.
@@ -1892,6 +1927,8 @@ impl Engine {
         quote_ring_capacity: usize,
     ) -> Self {
         Self {
+            #[cfg(feature = "native-codecs")]
+            native: None,
             state: OracleState::from_store(volts_model::OwnerStore::default().without_history()),
             generation,
             topic_name,
@@ -1951,6 +1988,7 @@ impl Engine {
             subscriber_schedule: SubscriberSchedule::default(),
             direct_wire_shape_count: 0,
             direct_wire_shape_only: None,
+            commit_wake: crate::commit_signal::EngineCommitWake::new(),
         }
     }
 
@@ -2204,6 +2242,7 @@ impl Engine {
         self.restore_extras(extras);
         self.durable = Some(lane);
         self.evict_over_cap();
+        self.invalidate_commit_wake();
     }
 
     /// Rebuild the document cache, live views and pending expirations after restart.
@@ -2347,6 +2386,10 @@ impl Engine {
 
     /// Records currently in the SOW.
     pub fn sow_len(&self) -> usize {
+        #[cfg(feature = "native-codecs")]
+        if let Some(owner) = self.native.as_ref() {
+            return owner.rows.len();
+        }
         self.state.primary_key_count()
     }
 
@@ -2620,6 +2663,7 @@ impl Engine {
         self.wal_batch = self.durable.is_some();
         self.hold_wire_lanes.clear();
         self.wal_behind = false;
+        self.commit_wake.begin_hold();
     }
 
     /// Prepare the WAL install for the commits in this batch (prepare/install split W1).
@@ -2628,11 +2672,13 @@ impl Engine {
     /// (`write_buffered`) runs on the dedicated writer when enabled, or inline otherwise.
     pub(crate) fn end_wal_batch(&mut self) -> Option<crate::wal_writer::WalInstallHandle> {
         if !self.wal_batch {
+            self.finish_commit_hold();
             return None;
         }
         crate::subscriber_delivery::WireQueueLane::flush_hold_lanes(&self.hold_wire_lanes);
         self.hold_wire_lanes.clear();
         self.wal_batch = false;
+        self.finish_commit_hold();
         let lane = self.durable.clone()?;
         let through = crate::sync::lock_unpoisoned(&lane.partition).committed_offset();
         Some(crate::wal_writer::queue_install(lane, through))
@@ -2840,6 +2886,7 @@ impl Engine {
         self.state_epoch += 1;
         self.transaction_spans.clear();
         self.generation = new_generation;
+        self.invalidate_commit_wake();
         self.volatile_log = self.fresh_volatile_log();
         self.slots.clear();
         self.live_subscriptions.store(0, Ordering::Release);
@@ -2938,7 +2985,51 @@ impl Engine {
 
     /// Latest commit on this topic, including changes hidden by a subscriber’s filter.
     pub fn committed_offset(&self) -> u64 {
+        #[cfg(feature = "native-codecs")]
+        if let Some(owner) = self.native.as_ref() {
+            return owner.head;
+        }
         self.state.committed_offset()
+    }
+
+    /// Register a complete-cut receiver and observe the current head under this
+    /// exclusive access. The first registration installs the lazy signal.
+    pub fn register_commit_wake(
+        &mut self,
+    ) -> (
+        crate::commit_signal::CommitWakeReceiver,
+        crate::commit_signal::CommitHead,
+    ) {
+        let head = self.committed_offset();
+        self.commit_wake.register(&self.generation, head)
+    }
+
+    pub fn commit_wake_stats(&self) -> crate::commit_signal::CommitSignalStats {
+        self.commit_wake.stats()
+    }
+
+    pub fn commit_wake_incarnation(&self) -> u64 {
+        self.commit_wake.incarnation()
+    }
+
+    fn announce_complete_head(&mut self) {
+        let head = self.committed_offset();
+        self.commit_wake.note_complete(&self.generation, head);
+    }
+
+    fn finish_commit_hold(&mut self) {
+        let head = self.committed_offset();
+        self.commit_wake.end_hold(&self.generation, head);
+    }
+
+    fn invalidate_commit_wake(&mut self) {
+        let head = self.committed_offset();
+        self.commit_wake.invalidate(&self.generation, head);
+    }
+
+    #[cfg(test)]
+    fn take_commit_wake_probes(&mut self) -> Vec<u64> {
+        self.commit_wake.take_probes()
     }
 
     pub fn channel_capacity(&self) -> usize {
@@ -4232,6 +4323,8 @@ impl Engine {
                         true
                     })
                     .unwrap_or(false);
+                #[cfg(feature = "route-counters")]
+                volts_storage::routes::DIRECT_REPLAY.record(used_direct);
                 if used_direct {
                     if budget == 0 {
                         break cursor.items.is_empty()
@@ -4436,12 +4529,27 @@ impl Engine {
         producer: Producer<'_>,
         retired: Option<&mut RetiredValues>,
     ) -> Result<Ack, VoltsError> {
+        #[cfg(not(feature = "native-codecs"))]
+        let Input::Json(mutation) = write.mutation;
+        #[cfg(feature = "native-codecs")]
+        let mutation = match (write.mutation, &mut self.native) {
+            (Input::Json(mutation), None) => mutation,
+            (Input::Native(input, _admission), Some(owner)) if !self.follower => {
+                return owner.commit(input, producer, &self.counters);
+            }
+            _ => {
+                return Err(VoltsError::coded(
+                    ErrorCode::Unsupported,
+                    "topic binding mismatch",
+                    false,
+                ))
+            }
+        };
         let offset = self.state.committed_offset() + 1;
-        let producer_prep =
-            producer.map(|_| volts_storage::PreparedProducerWrite::new(&write.mutation));
+        let producer_prep = producer.map(|_| volts_storage::PreparedProducerWrite::new(&mutation));
         self.commit_mutation(
             offset,
-            write.mutation,
+            mutation,
             write.data,
             write.expiration,
             producer,
@@ -4707,6 +4815,7 @@ impl Engine {
         self.expiry_clear();
         self.volatile_log = self.fresh_volatile_log();
         self.restore_extras(extras);
+        self.invalidate_commit_wake();
         Ok(())
     }
 
@@ -5140,6 +5249,9 @@ impl Engine {
             payload_bytes,
             self.sow_len() as u64,
         );
+        self.announce_complete_head();
+        #[cfg(test)]
+        self.commit_wake.record_probe();
     }
 
     fn notify_viewport_commit(
@@ -5178,6 +5290,8 @@ impl Engine {
             return;
         }
         let direct_live_only = self.resolve_direct_live_only_slot(prepared, new_doc);
+        #[cfg(feature = "route-counters")]
+        volts_storage::routes::DIRECT_DELIVERY.record(direct_live_only.is_some());
         if let (Some(idx), Some(doc)) = (direct_live_only, new_doc) {
             if self.shared_fanout.skip_idle_flush() {
                 let slot = self.slots[idx].as_mut().expect("resolved subscription");
@@ -12085,5 +12199,158 @@ mod tests {
             speculative[1].len() >= WIDE_REPLACE_MIN_BYTES,
             "sparse amend still produces a wide WAL document"
         );
+    }
+
+    #[test]
+    fn commit_wake_idle_publish_skips_the_signal() {
+        let mut eng = engine(1024);
+        eng.publish("k".into(), Some(json!({"qty": 1})), false, None, "r")
+            .unwrap();
+        assert_eq!(eng.commit_wake_stats().publications, 0);
+        assert_eq!(eng.commit_wake_stats().listeners, 0);
+    }
+
+    #[tokio::test]
+    async fn commit_wake_registers_current_head_and_sees_the_next_commit() {
+        let mut eng = engine(1024);
+        eng.publish("k".into(), Some(json!({"qty": 1})), false, None, "r")
+            .unwrap();
+        let (mut rx, head) = eng.register_commit_wake();
+        assert_eq!(head.head, 1);
+        assert_eq!(head.generation, "g");
+        eng.publish("k".into(), Some(json!({"qty": 2})), false, None, "r")
+            .unwrap();
+        let next = rx.changed().await.unwrap();
+        assert_eq!(next.head, 2);
+        assert!(!next.invalidated);
+        assert_eq!(eng.committed_offset(), 2);
+    }
+
+    #[test]
+    fn commit_wake_rejected_write_does_not_publish_a_head() {
+        let mut eng = engine(1024);
+        eng.publish("k".into(), Some(json!({"qty": 1})), false, None, "r")
+            .unwrap();
+        let (rx, head) = eng.register_commit_wake();
+        assert_eq!(head.head, 1);
+        let ack = eng
+            .publish("k".into(), Some(json!({"qty": 2})), false, Some(99), "r")
+            .unwrap();
+        assert_eq!(ack["level"], "REJECTED", "{ack}");
+        assert_eq!(rx.current().head, 1);
+        assert_eq!(eng.committed_offset(), 1);
+    }
+
+    #[test]
+    fn commit_wake_hold_announces_only_the_final_head() {
+        let mut eng = engine(1024);
+        let (_rx, _) = eng.register_commit_wake();
+        eng.begin_wal_batch();
+        eng.publish("a".into(), Some(json!({"qty": 1})), false, None, "r")
+            .unwrap();
+        eng.publish("b".into(), Some(json!({"qty": 2})), false, None, "r")
+            .unwrap();
+        assert_eq!(eng.commit_wake_stats().publications, 0);
+        finish_wal_batch(&mut eng);
+        assert_eq!(eng.commit_wake_stats().publications, 1);
+        assert!(eng.commit_wake_stats().coalesced >= 1);
+    }
+
+    #[test]
+    fn commit_wake_transaction_hides_interior_heads() {
+        use crate::durable_lane::DurableLane;
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let mut eng = engine(1024);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        let (rx, head) = eng.register_commit_wake();
+        let before = head.head;
+        let tx = transaction::Transaction {
+            id: "spread".into(),
+            producer: "bookkeeper".into(),
+            sequence: 1,
+            entries: vec![
+                PreparedWrite::publish("A".into(), Some(json!({"qty": 1})), false, None, None)
+                    .unwrap(),
+                PreparedWrite::publish("B".into(), Some(json!({"qty": 2})), false, None, None)
+                    .unwrap(),
+            ],
+            digest: "digest-1".into(),
+        };
+        let reply = eng.transact(tx).unwrap();
+        assert_eq!(reply["outcome"], "applied", "{reply}");
+        let probes = eng.take_commit_wake_probes();
+        assert!(
+            probes.iter().all(|seen| *seen == before),
+            "interior probes {probes:?} moved past {before}"
+        );
+        assert_eq!(rx.current().head, before + 2);
+        assert_eq!(eng.committed_offset(), before + 2);
+    }
+
+    #[tokio::test]
+    async fn commit_wake_snapshot_replace_invalidates_old_receiver() {
+        let mut first = engine(1024);
+        first.topic_name = "orders".into();
+        for n in 1..=3 {
+            first
+                .publish(format!("k{n}"), Some(json!({"qty": n})), false, None, "r")
+                .unwrap();
+        }
+        let (mut rx, head) = first.register_commit_wake();
+        assert_eq!(head.head, 3);
+        first
+            .install_snapshot(volts_model::OwnerStore::default(), RowExtras::default())
+            .unwrap();
+        let closed = rx.changed().await.unwrap();
+        assert!(closed.invalidated);
+        assert!(first.committed_offset() < 3);
+        let (_rx_rebind, rebound) = first.register_commit_wake();
+        assert_eq!(rebound.head, first.committed_offset());
+        assert_ne!(rebound.incarnation, head.incarnation);
+        assert!(!rebound.invalidated);
+        let mut second = Engine::new(
+            "g2".into(),
+            "orders".into(),
+            "t2".into(),
+            Arc::new(Counters::default()),
+            1024,
+            1024,
+            512,
+        );
+        let (_rx2, fresh) = second.register_commit_wake();
+        assert_eq!(fresh.head, 0);
+        assert_eq!(second.topic_name, first.topic_name);
+        second
+            .publish("z".into(), Some(json!({"qty": 9})), false, None, "r")
+            .unwrap();
+        assert_eq!(fresh.head, 0);
+        assert_eq!(rebound.head, first.committed_offset());
+    }
+
+    #[tokio::test]
+    async fn commit_during_first_registration_is_visible_once() {
+        let shared: SharedEngine = Arc::new(tokio::sync::RwLock::new(engine(1024)));
+        let writer = shared.clone();
+        let publish = tokio::spawn(async move {
+            let mut eng = writer.write().await;
+            eng.publish("k".into(), Some(json!({"qty": 1})), false, None, "w")
+                .unwrap();
+        });
+        let (rx, registered) = {
+            let mut eng = shared.write().await;
+            eng.register_commit_wake()
+        };
+        publish.await.unwrap();
+        let head = shared.read().await.committed_offset();
+        let visible = if registered.head >= 1 {
+            registered.head
+        } else {
+            rx.current().head.max(head)
+        };
+        assert_eq!(visible, 1);
+        assert_eq!(head, 1);
+        let appearances =
+            u8::from(registered.head >= 1) + u8::from(registered.head < 1 && head >= 1);
+        assert_eq!(appearances, 1);
     }
 }

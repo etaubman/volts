@@ -1,5 +1,9 @@
 # Unreleased
 
+## Experimental native broker codecs
+
+[Fixed SBE and Protobuf messages](../native-codecs.md) can share an operator-declared topic with JSON clients. Both codecs start disabled. A journaled pilot requires a [new native root and a compatible reader](../native-storage.md). Retain that reader when withdrawing write access. The [qualification record](../native-qualification.md) lists open hardware, endurance and desk checks. No production or throughput claim accompanies this pilot.
+
 ## Neutral default names
 
 The broker, application CLI, Python SDK defaults, simulator stream, and console fallbacks now use neutral names.

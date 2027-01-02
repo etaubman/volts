@@ -1,6 +1,6 @@
 # P02 independent oracles
 
-P02 adds a reference schedule, a strict ordered checker and named scenarios. It does not change the broker, the original desk script or default JSON behavior. Proposed performance thresholds are not applied.
+P02 adds a reference schedule, a strict ordered checker and named scenarios. It does not change the broker, the original desk script or default JSON behavior. Thresholds were later ratified and frozen; P02 oracle runs did not measure against them.
 
 ## Workload
 

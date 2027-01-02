@@ -1,12 +1,14 @@
 // Shared loopback helpers for guide checks. Brokers bind only to 127.0.0.1.
 import { spawn } from "node:child_process";
+import { closeSync, openSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export const root = new URL("..", import.meta.url);
+const READY_TIMEOUT_MS = 10_000;
 
 export async function freePort() {
   return await new Promise((resolve, reject) => {
@@ -19,37 +21,95 @@ export async function freePort() {
   });
 }
 
-export async function waitReady(admin, child) {
-  for (let i = 0; i < 100; i++) {
-    if (child.exitCode != null) throw new Error("broker exited");
+async function distinctPorts() {
+  const ws = await freePort();
+  let admin = await freePort();
+  while (admin === ws) admin = await freePort();
+  return { ws, admin };
+}
+
+function dumpBrokerLog(logPath) {
+  try {
+    const text = readFileSync(logPath, "utf8").trim();
+    if (text) console.error(`broker log (${logPath}):\n${text}`);
+  } catch {}
+}
+
+function wsAccepting(port) {
+  return new Promise((resolve) => {
+    const socket = connect({ host: "127.0.0.1", port }, () => {
+      socket.end();
+      resolve(true);
+    });
+    socket.on("error", () => resolve(false));
+  });
+}
+
+export async function waitReady(admin, child, ws, logPath) {
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (child.exitCode != null) {
+      dumpBrokerLog(logPath);
+      throw new Error("broker exited");
+    }
     try {
       const res = await fetch(`http://127.0.0.1:${admin}/readyz`);
-      if (res.ok) return;
+      // Admin /readyz can succeed before the WebSocket listener binds.
+      if (res.ok && (ws == null || (await wsAccepting(ws)))) return;
     } catch {}
     await sleep(50);
   }
+  dumpBrokerLog(logPath);
   throw new Error("broker not ready");
 }
 
+async function stopBroker(child) {
+  if (child.exitCode == null) child.kill("SIGINT");
+  if (child.exitCode == null) {
+    await Promise.race([
+      new Promise((resolve) => child.once("exit", resolve)),
+      sleep(5_000).then(() => {
+        if (child.exitCode == null) child.kill("SIGKILL");
+      }),
+    ]);
+  }
+}
+
 export async function withBroker(extraArgs, fn) {
-  const ws = await freePort();
-  const admin = await freePort();
-  const dir = await mkdtemp(join(tmpdir(), "volts-guide-"));
   const broker = join(new URL("../target/debug/volts-broker", import.meta.url).pathname);
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("VOLTS_")));
-  const child = spawn(broker, ["--ws-bind", `127.0.0.1:${ws}`, "--admin-bind", `127.0.0.1:${admin}`, ...extraArgs(dir)], {
-    cwd: dir,
-    env,
-    stdio: "ignore",
-  });
-  try {
-    await waitReady(admin, child);
-    return await fn({ ws, admin, dir, url: `ws://127.0.0.1:${ws}/v1/ws`, http: `http://127.0.0.1:${admin}` });
-  } finally {
-    if (child.exitCode == null) child.kill("SIGINT");
-    await new Promise((resolve) => child.once("exit", resolve));
-    await rm(dir, { recursive: true, force: true });
+  let lastError;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const { ws, admin } = await distinctPorts();
+    const dir = await mkdtemp(join(tmpdir(), "volts-guide-"));
+    const logPath = join(dir, "broker.log");
+    const logFd = openSync(logPath, "w");
+    const child = spawn(broker, ["--ws-bind", `127.0.0.1:${ws}`, "--admin-bind", `127.0.0.1:${admin}`, ...extraArgs(dir)], {
+      cwd: dir,
+      env,
+      stdio: ["ignore", logFd, logFd],
+    });
+    closeSync(logFd);
+    try {
+      await waitReady(admin, child, ws, logPath);
+    } catch (error) {
+      lastError = error;
+      await stopBroker(child);
+      await rm(dir, { recursive: true, force: true });
+      if (attempt === 5) throw error;
+      continue;
+    }
+    try {
+      return await fn({ ws, admin, dir, url: `ws://127.0.0.1:${ws}/v1/ws`, http: `http://127.0.0.1:${admin}` });
+    } catch (error) {
+      dumpBrokerLog(logPath);
+      throw error;
+    } finally {
+      await stopBroker(child);
+      await rm(dir, { recursive: true, force: true });
+    }
   }
+  throw lastError;
 }
 
 export async function openSession(url, hello = {}) {

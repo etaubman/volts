@@ -1,7 +1,8 @@
 # ADR 0007: Desk Performance default decisions
 
-**Status:** Accepted as the P01 engineering default. Proposed performance thresholds remain unratified.  
-**Date:** 2026-12-31
+**Status:** Accepted as the P01 engineering default. Performance thresholds ratified and frozen.  
+**Date:** 2026-12-31  
+**Threshold ratification:** 2026-12-31 23:34 GMT. Ethan Taubman: "Approve the thresholds as proposed."
 
 ## Context
 
@@ -16,14 +17,15 @@ Desk Performance plans four opt-in tracks: multi-topic publish batching, event-d
 - Every new switch is off by default: `--multi-topic-publish`, `--dx-commit-wake`, `--dx-view-batches`, `--dx-share-plans`, `--dx-plan-shadow`.
 - `dx_view_batches` and `dx_share_plans` require `dx_commit_wake`. `dx_plan_shadow` requires `dx_share_plans`. Unsupported combinations fail startup.
 - Declared capability stays separate from per-request activation. An unnegotiated new-mode field is rejected with `UNSUPPORTED_CAPABILITY` before any write or subscription change.
-- A negotiated new-mode field is also rejected in this revision with `UNSUPPORTED` until a later phase implements the path. No new data frames are emitted.
+- Advertise a new capability only after that mode is implemented and passing its acceptance tests. P04 advertises `dx_multi_topic_publish_v1` when `--multi-topic-publish` is on. `dx_view_batch_v1` and the other unimplemented Desk Performance capabilities stay unadvertised.
 - Hot-path Desk Performance tracing stays off unless `VOLTS_DESK_TRACE=on`.
+- The 16 Desk Performance thresholds are ratified unchanged and frozen in `docs/desk-performance/frozen-thresholds.json`. Do not edit a frozen value after a result.
 
 ## Consequences
 
-Default JSON clients keep the previous publish, subscribe, replay and receipt path. Enabling a flag without a matching request is idle. Later phases may implement the advertised modes. They may not change these defaults without a new decision.
+Default JSON clients keep the previous publish, subscribe, replay and receipt path. Enabling a flag without a matching implemented mode is idle and does not change WELCOME. Later phases may advertise a capability only after that mode works. They may not change these defaults without a new decision.
 
-Proposed incremental performance thresholds in the Desk Performance package are not ratified by this ADR. Do not measure against them until Ethan Taubman ratifies the values.
+P00 baseline numbers were recorded before ratification and were not judged against the frozen thresholds. Later measurements use the frozen values in the results ledger.
 
 ## Rollback
 

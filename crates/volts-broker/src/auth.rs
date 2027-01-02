@@ -125,6 +125,16 @@ impl AuthHub {
         counters: Arc<Counters>,
         service: Arc<ServiceState>,
     ) -> Result<Self, String> {
+        Self::open_with_mode(data_dir, false, seed, counters, service)
+    }
+
+    pub(crate) fn open_with_mode(
+        data_dir: Option<&Path>,
+        read_only: bool,
+        seed: Option<Vec<PrincipalSpec>>,
+        counters: Arc<Counters>,
+        service: Arc<ServiceState>,
+    ) -> Result<Self, String> {
         let path = data_dir.map(|d| d.join(STATE_FILE));
         let (live, changed) = match &path {
             Some(p) if p.exists() => {
@@ -143,6 +153,9 @@ impl AuthHub {
                 None => (LiveAuth::default(), false),
             },
         };
+        // A recovery reader must respect persisted revocations but never
+        // modify the restored copy, even if the auth file has changed.
+        let path = path.filter(|_| !read_only);
         if let Some(p) = &path {
             if changed && live.required() {
                 persist(p, &live).map_err(|e| format!("{}: {e}", p.display()))?;

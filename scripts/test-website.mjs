@@ -16,6 +16,15 @@ if (drift.status !== 0) {
   process.exit(drift.status ?? 1);
 }
 console.log(drift.stdout.trim());
+const roadmapCheck = spawnSync(process.execPath, ["scripts/check-roadmap.mjs"], {
+  cwd: fileURLToPath(new URL("..", import.meta.url)),
+  encoding: "utf8",
+});
+if (roadmapCheck.status !== 0) {
+  console.error(roadmapCheck.stdout, roadmapCheck.stderr);
+  process.exit(roadmapCheck.status ?? 1);
+}
+console.log(roadmapCheck.stdout.trim());
 
 const require = createRequire(new URL("../apps/console/package.json", import.meta.url));
 const { chromium } = require("playwright");
@@ -233,7 +242,7 @@ try {
       routes.push(path.slice(base.length));
       continue;
     }
-    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.1\.[34]|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
+    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.(1\.[34]|2\.0)|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
     const shaPrefix = path.match(/^https:\/\/github\.com\/etaubman\/volts\/blob\/[0-9a-f]{40}\//);
     const prefix = path.startsWith(base) ? base : (shaPrefix ? shaPrefix[0] : repo + "/blob/main/");
     assert.ok(path.startsWith(prefix), path);
@@ -454,6 +463,27 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openChapter("use-cases");
   assert.match(await page.locator("#page-use-cases h1").innerText(), /Use cases/);
+  const useCaseCards = await page.locator("#page-use-cases .use-card").evaluateAll((cards) => cards.map((card) => ({
+    title: card.querySelector("strong")?.textContent ?? "",
+    lists: card.querySelectorAll("ul.use-examples").length,
+    bullets: [...card.querySelectorAll("ul.use-examples > li")].map((li) => li.textContent.trim()),
+    afterDescription: (() => {
+      const description = card.querySelector("span");
+      const list = card.querySelector("ul.use-examples");
+      return Boolean(description && list && (description.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING));
+    })(),
+  })));
+  assert.equal(useCaseCards.length, 8, "Use cases index lists eight pattern cards");
+  const llmsFullUseCases = await readFile(new URL("llms-full.txt", root), "utf8");
+  for (const card of useCaseCards) {
+    assert.equal(card.lists, 1, `${card.title}: exactly one example list`);
+    assert.equal(card.bullets.length, 3, `${card.title}: exactly 3 example bullets`);
+    assert.ok(card.afterDescription, `${card.title}: examples follow the description`);
+    for (const bullet of card.bullets) {
+      assert.ok(bullet.length > 0, `${card.title}: empty example bullet`);
+      assert.ok(llmsFullUseCases.includes(`- ${bullet}`), `${card.title}: llms-full.txt is missing example "${bullet}"`);
+    }
+  }
   await openChapter("use-live-grid");
   assert.ok(await page.locator("#page-use-live-grid svg").count() >= 1);
   const liveGridOrder = await page.locator("#page-use-live-grid .prose").evaluate((prose) => {
@@ -648,21 +678,71 @@ try {
     }),
     "benchmark catalog table wrapper should stay inside the column at 402px",
   );
-  await page.goto(base + "#roadmap/roadmap-v014");
-  await page.locator("#roadmap-v014-results").waitFor();
+  await page.goto(base + "#roadmap/roadmap-packages");
+  await page.locator("#roadmap-overview").waitFor();
+  assert.equal(await page.evaluate(() => location.hash), "#roadmap/overview");
+  const overviewRows = await page.locator("#roadmap-overview tbody tr").evaluateAll((rows) =>
+    rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent.trim())),
+  );
+  assert.equal(overviewRows.length, 36);
+  assert.equal(overviewRows[0][0], "Multi-topic publish batching");
+  assert.equal(overviewRows[0][4], "In progress");
+  assert.equal(overviewRows[2][0], "Pre-serialization conflation with viewport batches");
+  assert.equal(overviewRows[2][4], "In progress");
+  assert.equal(overviewRows[3][0], "Shared live queries");
+  assert.equal(overviewRows[1][4], "Shipped, behind flag");
+  assert.equal(overviewRows[3][4], "In progress");
+  assert.equal(overviewRows[4][0], "SBE and pluggable codecs");
+  assert.equal(overviewRows[14][0], "Hardware-aware profiles");
+  assert.equal(overviewRows[15][0], "VOLTS Connect platform");
+  assert.equal(overviewRows[15][4], "In progress");
+  assert.equal(overviewRows[16][0], "Apache Kafka · both");
+  assert.equal(overviewRows.at(-1)[0], "IBM MQ · both");
+  assert.ok(overviewRows.every((row) => ["Planned", "In progress", "Blocked", "Shipped, behind flag", "Default"].includes(row[4])));
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").count(), 3);
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).locator("td").nth(3).innerText(), "Shipped, behind flag");
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(1).locator("td").nth(3).innerText(), "Shipped, behind flag");
+  assert.match(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).innerText(), /#277/);
+  assert.equal(await page.locator("#connect-platform-phases tbody tr").nth(0).locator("td").nth(3).innerText(), "Shipped, behind flag");
+  assert.match(await page.locator("#e05").innerText(), /SBE and pluggable codecs/);
+  assert.match(await page.locator("#page-roadmap").innerText(), /codec_registry/);
+  assert.match(await page.locator("#page-roadmap").innerText(), /Protobuf is a later adapter/);
+  assert.match(await page.locator("#page-roadmap").innerText(), /Not yet measured/);
+  assert.equal(await page.locator("#page-roadmap svg[role=img]").count(), 1);
+  assert.ok(await page.locator("#page-roadmap .roadmap-sequence li").count() >= 5);
+  await page.selectOption("#roadmap-track", "desk");
+  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
+  await page.selectOption("#roadmap-track", "all");
+  await page.selectOption("#roadmap-status", "In progress");
+  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(0).innerText(), /Multi-topic publish batching/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(1).innerText(), /Pre-serialization conflation with viewport batches/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(2).innerText(), /Shared live queries/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(3).innerText(), /VOLTS Connect platform/);
+  await page.selectOption("#roadmap-status", "all");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + "#roadmap");
+  await page.locator("#roadmap-overview").waitFor();
   assert.ok(
-    await page.locator("#roadmap-v014-results").evaluate((table) => {
+    await page.locator("#roadmap-overview").evaluate((table) => {
       const wrap = table.closest(".tablewrap");
       const article = table.closest("article").getBoundingClientRect();
       const wrapRect = wrap.getBoundingClientRect();
       return wrapRect.left >= article.left - 1 && wrapRect.right <= article.right + 1;
     }),
-    "v0.1.4 roadmap table wrapper should stay inside the column at 402px",
+    "roadmap overview table wrapper should stay inside the column at 390px",
   );
+  await page.goto(base + "#roadmap/roadmap-v014");
+  await page.locator("#page-changelog").waitFor();
+  assert.equal(await page.evaluate(() => document.body.dataset.page), "changelog");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(base + "#roadmap");
+  await page.locator('.globalnav a[data-global-nav="roadmap"][aria-current=page]').waitFor();
+  await page.setViewportSize({ width: 402, height: 874 });
   await openChapter("home");
   await page.click(".mobilemenu");
   assert.equal(await page.getAttribute(".mobilemenu", "aria-expanded"), "true");
-  assert.equal(await page.locator("body.menu-open .globalnav a").count(), 6);
+  assert.equal(await page.locator("body.menu-open .globalnav a").count(), 7);
   await page.keyboard.press("Escape");
   await openChapter("quickstart");
   await page.click(".mobilemenu");

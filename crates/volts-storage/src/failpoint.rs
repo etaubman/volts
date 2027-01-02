@@ -18,9 +18,16 @@ pub enum FailPoint {
     AfterCheckpointRename,
     BeforeSegmentRotate,
     AfterSegmentRotate,
+    BeforeNativeActivation,
+    AfterNativeActivation,
+    AfterNativeWrite,
+    BeforeNativeLedger,
+    AfterNativeLedger,
+    BeforeNativeAck,
 }
 
 impl FailPoint {
+    /// The original R2 schedule used by the v17 gate.
     pub fn all() -> &'static [FailPoint] {
         &[
             FailPoint::BeforeAppend,
@@ -38,6 +45,18 @@ impl FailPoint {
         ]
     }
 
+    /// Extra boundaries reachable only on a native writer.
+    pub fn native_only() -> &'static [FailPoint] {
+        &[
+            FailPoint::BeforeNativeActivation,
+            FailPoint::AfterNativeActivation,
+            FailPoint::AfterNativeWrite,
+            FailPoint::BeforeNativeLedger,
+            FailPoint::AfterNativeLedger,
+            FailPoint::BeforeNativeAck,
+        ]
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             FailPoint::BeforeAppend => "before_append",
@@ -52,6 +71,12 @@ impl FailPoint {
             FailPoint::AfterCheckpointRename => "after_checkpoint_rename",
             FailPoint::BeforeSegmentRotate => "before_segment_rotate",
             FailPoint::AfterSegmentRotate => "after_segment_rotate",
+            FailPoint::BeforeNativeActivation => "before_native_activation",
+            FailPoint::AfterNativeActivation => "after_native_activation",
+            FailPoint::AfterNativeWrite => "after_native_write",
+            FailPoint::BeforeNativeLedger => "before_native_ledger",
+            FailPoint::AfterNativeLedger => "after_native_ledger",
+            FailPoint::BeforeNativeAck => "before_native_ack",
         }
     }
 }
@@ -84,7 +109,7 @@ fn read_env_tag() -> u8 {
     let Some(name) = std::env::var("VOLTS_FAILPOINT").ok() else {
         return DISABLED;
     };
-    for point in FailPoint::all() {
+    for point in FailPoint::all().iter().chain(FailPoint::native_only()) {
         if point.name() == name {
             return (*point) as u8;
         }
@@ -115,6 +140,8 @@ fn cached_env_tag() -> u8 {
 }
 
 pub fn check(point: FailPoint) -> Result<(), FailPointCrash> {
+    #[cfg(test)]
+    crate::faults::hit(point.name()).expect("use I/O sites for errors");
     if FAILPOINT_ARMED.load(Ordering::SeqCst) {
         if FAILPOINT_NAME.get().is_some_and(|n| n == point.name()) {
             return Err(FailPointCrash(point));

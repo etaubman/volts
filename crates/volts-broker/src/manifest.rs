@@ -15,7 +15,8 @@ pub(crate) fn registry(config: &BrokerConfig) -> Result<Catalog, String> {
     }
     for schema in &config.topic_manifests {
         let spec = schema.manifest();
-        if (spec.mode == "journaled") != config.data_dir.is_some()
+        if (spec.mode == "journaled")
+            != (config.data_dir.is_some() || config.native_data_dir.is_some())
             || config.demo.is_some()
             || config.replication.is_some()
             || config.cluster.is_some()

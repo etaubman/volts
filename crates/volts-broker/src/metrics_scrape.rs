@@ -101,11 +101,15 @@ pub fn spawn_disk_stats_refresher(
     cache: Arc<DiskStatsCache>,
     topics: Arc<crate::topic_registry::TopicRegistry>,
 ) {
+    let topics = Arc::downgrade(&topics);
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
+            let Some(topics) = topics.upgrade() else {
+                return;
+            };
             let engines = topics.all_engines().await;
             cache.refresh_from_engines(&engines).await;
         }

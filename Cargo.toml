@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["connect"]
 members = [
     "crates/volts-types",
     "crates/volts-instrument",
@@ -12,6 +13,7 @@ members = [
     "crates/volts-wal",
     "crates/volts-views",
     "crates/volts-schema",
+    "crates/volts-codec",
     "crates/volts-cli",
     "crates/volts-policy",
     "crates/volts-wasm",
