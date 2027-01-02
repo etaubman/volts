@@ -5,21 +5,45 @@ import websockets
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import socket
 import sys
 import time
-from threading import Barrier
+from threading import Barrier, BrokenBarrierError
 import unittest
+from unittest.mock import patch
+from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "clients" / "python"))
 from volts_client import VoltsDisconnectError, VoltsError
-from volts_client.testkit import VoltsTestBroker
+from volts_client.testkit import VoltsTestBroker, _ports
 
 BINARY = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve() / "debug" / ("volts-broker.exe" if os.name == "nt" else "volts-broker")
 
 
 def order(key, qty):
     return {"orderId":key, "qty":str(qty), "filled":"0", "status":"WORKING", "region":"EMEA"}
+
+
+def run_parallel(count, exercise):
+    """Keep peers alive at the barrier and surface the worker that broke it."""
+    barrier = Barrier(count, timeout=30)
+
+    def once(i):
+        try:
+            return exercise(i, barrier)
+        except BaseException:
+            barrier.abort()
+            raise
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        workers = [pool.submit(once, i) for i in range(count)]
+    # map() raises in submission order. An early waiter can mask the actual
+    # launch or seed failure of a later worker with BrokenBarrierError.
+    for worker in workers:
+        if not isinstance(worker.exception(), BrokenBarrierError):
+            worker.result()
+    return [worker.result() for worker in workers]
 
 
 class BrokerLifecycle(unittest.TestCase):
@@ -41,11 +65,38 @@ class BrokerLifecycle(unittest.TestCase):
         self.assertIsNotNone(proc.poll())
         owned.close()
 
+    @patch.dict(os.environ, {"RUST_LOG": "volts_broker::server=off"})
+    def test_foreign_listeners_cannot_signal_child_readiness(self):
+        # Simulate another process winning both binds after _ports returns.
+        # Both probes would connect while our child was still starting.
+        with ExitStack() as stack:
+            listeners = [stack.enter_context(socket.socket()) for _ in range(2)]
+            for listener in listeners:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+            taken = tuple(listener.getsockname()[1] for listener in listeners)
+            with patch("volts_client.testkit._ports", side_effect=[taken, _ports()]):
+                with VoltsTestBroker(BINARY) as broker:
+                    self.assertNotEqual(broker.endpoint, f"ws://127.0.0.1:{taken[0]}/v1/ws")
+                    asyncio.run(broker.seed({"a": order("a", 1)}))
+            for listener in listeners:
+                listener.setblocking(False)
+                with self.assertRaises(BlockingIOError):
+                    listener.accept()
+
+    def test_peer_failure_survives_barrier_abort(self):
+        def exercise(i, barrier):
+            if i == 19:
+                raise RuntimeError("last worker failed before rendezvous")
+            barrier.wait()
+
+        with self.assertRaisesRegex(RuntimeError, "last worker failed"):
+            run_parallel(20, exercise)
+
     def test_parallel_sessions(self):
         count = 20
-        barrier = Barrier(count, timeout=30)
 
-        def once(i):
+        def exercise(i, barrier):
             with VoltsTestBroker(BINARY, timeout=25) as broker:
                 path = broker.directory
                 child = broker._child
@@ -56,8 +107,7 @@ class BrokerLifecycle(unittest.TestCase):
             self.assertIsNotNone(child.poll())
             return url, signature, path
 
-        with ThreadPoolExecutor(max_workers=count) as pool:
-            answers = list(pool.map(once, range(count)))
+        answers = run_parallel(count, exercise)
         for column in zip(*answers):
             self.assertEqual(len(set(column)),count)
 

@@ -13,6 +13,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
+  # Runner images can inherit a shared cache daemon. A mid-compile
+  # connection reset aborts Cargo even with server I/O fallback enabled.
+  RUSTC_WRAPPER: ""
 
 jobs:
   changes:
@@ -137,6 +140,12 @@ jobs:
           "$stage" -m pip download --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/wheels" websockets==16.0 setuptools==80.9.0 wheel==0.45.1
           "$stage" scripts/dx_artifact_smoke.py --broker target/debug/volts-broker --wheelhouse "$RUNNER_TEMP/wheels" --out "$RUNNER_TEMP/browser-python"
           "$stage" scripts/test_dx_installs.py --bin-dir target/debug --out "$RUNNER_TEMP/consumers" rust native go java dotnet
+      - name: Check desk measurements on real loopback sessions
+        run: |
+          stage="$RUNNER_TEMP/stage-tools/bin/python"
+          "$stage" -B scripts/test_desk_measure.py
+          node scripts/test-desk-measure.mjs
+          "$stage" -B scripts/desk_campaign.py --ci --binary target/debug/volts-broker --out "$RUNNER_TEMP/desk"
 
   native-codecs:
     needs: changes
@@ -193,7 +202,7 @@ jobs:
   rust-lint:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.lint == 'true')
-    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -212,7 +221,12 @@ jobs:
   rust-test:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
+    # Concurrent checkouts on one Linux host share loopback. A workspace
+    # test must never publish to another job's broker.
+    runs-on: ubuntu-latest
+    env:
+      # Leave room for the workspace binaries while retaining test assertions.
+      CARGO_PROFILE_TEST_DEBUG: '0'
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -387,7 +401,8 @@ jobs:
   verify-r5:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
-    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
+    # The C05 wall-clock samples must not share a host with sibling builds.
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -416,6 +431,29 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id C07
           cargo run --locked -p volts-xtask --release -- verify --id U08
           cargo run --locked -p volts-xtask --release -- verify --id X15
+      - name: Exercise the CI sampling plan 50 consecutive times
+        if: github.event_name == 'pull_request'
+        env:
+          VOLTS_CI: "1"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- crates/volts-parity/src/{stats,perf_lab}.rs; then
+            exit 0
+          fi
+          for i in {1..50}; do
+            echo "C05 observation $i"
+            target/release/volts-xtask verify --id C05
+            mkdir -p "target/evidence/C05/run-$i"
+            cp target/evidence/C05/{manifest,trials}.json "target/evidence/C05/run-$i/"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c05-trials
+          path: target/evidence/C05/
+          if-no-files-found: warn
 
   verify-r6:
     needs: changes
@@ -448,7 +486,7 @@ jobs:
   frontend:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.frontend == 'true')
-    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -476,6 +514,12 @@ jobs:
           python3 -B scripts/test_desk_p10_view_batch.py
           python3 -B scripts/test_view_batch_regression.py
           python3 -B scripts/test_batch_partition_parity.py
+      - name: React lifecycle and viewport tests
+        if: github.event_name == 'pull_request'
+        working-directory: clients/react
+        run: |
+          npm ci
+          npm test
       - name: Console UI
         run: |
           cd apps/console
