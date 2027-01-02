@@ -1,0 +1,34 @@
+{
+  "fixtures": [
+    {
+      "id": "chunk-partition-order",
+      "path": "testing/fixtures/view-batch/chunk-partition-order.json",
+      "sourceCaseId": "valid2-0067"
+    },
+    {
+      "id": "bad-part-boolean",
+      "path": "testing/fixtures/view-batch/bad-part-boolean.json",
+      "sourceCaseId": "bad_part-0994"
+    },
+    {
+      "id": "bad-parts-boolean",
+      "path": "testing/fixtures/view-batch/bad-parts-boolean.json",
+      "sourceCaseId": "bad_parts-0995"
+    },
+    {
+      "id": "bad-upserts-rank-boolean",
+      "path": "testing/fixtures/view-batch/bad-upserts-rank-boolean.json",
+      "sourceCaseId": "bad_upserts_rank-1005"
+    },
+    {
+      "id": "bad-upserts-key-empty",
+      "path": "testing/fixtures/view-batch/bad-upserts-key-empty.json",
+      "sourceCaseId": "bad_upserts_key-1007"
+    },
+    {
+      "id": "bad-move-rank-boolean",
+      "path": "testing/fixtures/view-batch/bad-move-rank-boolean.json",
+      "sourceCaseId": "bad_move_rank-1009"
+    }
+  ]
+}

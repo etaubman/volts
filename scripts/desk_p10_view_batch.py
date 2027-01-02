@@ -26,6 +26,20 @@ def view_batch_negotiated(welcome: dict) -> bool:
     return entry.get("version") == 1
 
 
+def _strict_int(value, *, upper: int | None = None) -> int:
+    if type(value) is not int:
+        raise BatchError("Invalid integer")
+    if value < 0 or (upper is not None and value > upper):
+        raise BatchError("Invalid integer")
+    return value
+
+
+def _row_key(value) -> str:
+    if not isinstance(value, str) or not value:
+        raise BatchError("Expected nonempty identifier")
+    return value
+
+
 def _u64(value) -> int:
     if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
         raise BatchError("Invalid uint64")
@@ -119,11 +133,12 @@ class ViewBatchReducer:
         group = frame.get("group")
         if not isinstance(group, str) or not group:
             raise BatchError("Malformed group")
-        part = frame.get("part")
-        parts = frame.get("parts")
-        count = frame.get("count")
-        if not isinstance(part, int) or not isinstance(parts, int) or not isinstance(count, int):
-            raise BatchError("Malformed chunk order")
+        try:
+            part = _strict_int(frame.get("part"))
+            parts = _strict_int(frame.get("parts"))
+            count = _strict_int(frame.get("count"), upper=4096)
+        except BatchError as exc:
+            raise BatchError("Malformed chunk order") from exc
         if parts < 1 or parts > MAX_PARTS or part < 0 or part >= parts:
             raise BatchError("Malformed chunk order")
         identity = json.dumps(
@@ -181,7 +196,7 @@ class ViewBatchReducer:
         if not isinstance(removes, list) or not isinstance(upserts, list) or not isinstance(moves, list):
             raise BatchError("Malformed batch arrays")
         for item in removes:
-            key = item["key"]
+            key = _row_key(item.get("key"))
             touch(key)
             if item.get("reason") not in REASONS:
                 raise BatchError("Unknown removal reason")
@@ -189,14 +204,12 @@ class ViewBatchReducer:
             if staging["rows"].pop(key, None) is None:
                 raise BatchError("Missing removal")
         for item in upserts:
-            key = item["key"]
+            key = _row_key(item.get("key"))
             touch(key)
             version = _u64(item.get("version"))
             if version > int(cut["offset"]):
                 raise BatchError("Row newer than cut")
-            rank = item.get("rank")
-            if not isinstance(rank, int) or rank < 0:
-                raise BatchError("Invalid integer")
+            rank = _strict_int(item.get("rank"), upper=max(staging["count"] - 1, 0))
             staging["rows"][key] = {
                 "key": key,
                 "version": str(version),
@@ -206,15 +219,12 @@ class ViewBatchReducer:
         for item in moves:
             if not isinstance(item, list) or len(item) != 2:
                 raise BatchError("Malformed rank move")
-            key = item[0]
+            key = _row_key(item[0])
             touch(key)
             entry = staging["rows"].get(key)
             if entry is None:
                 raise BatchError("Missing ranked key")
-            rank = item[1]
-            if not isinstance(rank, int) or rank < 0:
-                raise BatchError("Invalid integer")
-            entry["rank"] = rank
+            entry["rank"] = _strict_int(item[1], upper=max(staging["count"] - 1, 0))
 
         staging["next"] += 1
         self.dseq = dseq

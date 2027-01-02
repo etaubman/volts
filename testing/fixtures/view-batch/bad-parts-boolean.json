@@ -1,0 +1,106 @@
+{
+  "id": "bad-parts-boolean",
+  "base": {
+    "sid": "market",
+    "epoch": 3,
+    "dseq": "8",
+    "queryRevision": 4,
+    "cut": {
+      "topic": "book0",
+      "partition": "0",
+      "generation": "g1",
+      "offset": "100"
+    },
+    "rows": [
+      {
+        "key": "A",
+        "version": "96",
+        "data": {
+          "symbol": "A",
+          "bid": "100.00"
+        }
+      },
+      {
+        "key": "B",
+        "version": "98",
+        "data": {
+          "symbol": "B",
+          "bid": "100.50"
+        }
+      }
+    ]
+  },
+  "frames": [
+    {
+      "op": "QUERY_DIFF_BATCH",
+      "sid": "market",
+      "epoch": 3,
+      "dseq": "9",
+      "queryRevision": 4,
+      "fromRevision": 4,
+      "toRevision": 4,
+      "baseOffset": "100",
+      "cut": {
+        "topic": "book0",
+        "partition": "0",
+        "generation": "g1",
+        "offset": "103"
+      },
+      "sourceCut": [
+        {
+          "topic": "book0",
+          "partition": "0",
+          "generation": "g1",
+          "offset": "103"
+        }
+      ],
+      "group": "9",
+      "part": 0,
+      "parts": true,
+      "count": 2,
+      "removes": [
+        {
+          "key": "A",
+          "reason": "WINDOW_EXIT",
+          "version": "103"
+        }
+      ],
+      "upserts": [
+        {
+          "key": "C",
+          "rank": 1,
+          "version": "103",
+          "data": {
+            "symbol": "C",
+            "bid": "101.50"
+          }
+        }
+      ],
+      "moves": [
+        [
+          "B",
+          0
+        ]
+      ]
+    }
+  ],
+  "expected": {
+    "outcome": "invalidate",
+    "checkpoint": "100",
+    "keys": [
+      "A",
+      "B"
+    ],
+    "steps": [
+      {
+        "outcome": "invalidate",
+        "checkpoint": "100",
+        "keys": [
+          "A",
+          "B"
+        ]
+      }
+    ]
+  },
+  "sourceCaseId": "bad_parts-0995"
+}

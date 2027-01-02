@@ -239,6 +239,16 @@ jobs:
         run: cargo fetch --locked
       - name: test
         run: cargo test --workspace --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: View-batch reducer parity (full 1,010 cases)
+        env:
+          VOLTS_FULL_BATCH_PARITY: "1"
+        run: python3 -B scripts/test_batch_partition_parity.py
 
   verify-v-early:
     needs: changes
@@ -496,6 +506,14 @@ jobs:
           cd clients/typescript
           npm ci
           npm run coverage
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: View-batch reducer parity (quick)
+        run: |
+          python3 -B scripts/test_desk_p10_view_batch.py
+          python3 -B scripts/test_view_batch_regression.py
+          python3 -B scripts/test_batch_partition_parity.py
       - name: React lifecycle and viewport tests
         if: github.event_name == 'pull_request'
         working-directory: clients/react
