@@ -1,5 +1,17 @@
 # Volts for Python
 
+## Five-minute quickstart
+
+From the repository root, use a disposable local broker at the URL below. With the broker binary built, start it in another terminal with `target/debug/volts-broker`.
+
+```sh
+python3 -m pip install -r clients/python/requirements.txt
+python3 clients/python/quickstart.py ws://127.0.0.1:9000/v1/ws
+```
+
+The example prints the applied offset and the next change. Use one consumer for send_frame replies and deliveries. Inspect VoltsError.frame for broker refusals. After a disconnect, open a fresh session and subscribe from the last processed bookmark. Never resend an uncertain write automatically. See the [live matrix](../../docs/SDK_CONFORMANCE.md).
+
+
 Use one async session to publish an order, read its current state and follow live changes. The [order example](../../examples/python/orders.py) checks that the snapshot contains the original order and the next delivery has a fill of `25` at the acknowledged offset.
 
 Run from the repository root with Python 3.11+, venv, pip and the [local broker build tools](../../examples/README.md).

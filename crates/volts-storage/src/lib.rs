@@ -19,6 +19,8 @@
 pub mod checkpoint;
 pub mod extras;
 pub mod failpoint;
+#[cfg(test)]
+mod faults;
 pub mod format;
 pub mod gates;
 pub mod history;
@@ -27,9 +29,13 @@ pub mod native;
 pub mod observability;
 pub mod partition;
 pub mod producer;
+#[cfg(test)]
+mod qualification;
 pub mod queue;
 pub mod recovery;
 pub mod replay;
+#[cfg(feature = "route-counters")]
+pub mod routes;
 pub mod time_index;
 mod transaction;
 pub mod work_queue;

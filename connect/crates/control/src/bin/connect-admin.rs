@@ -43,8 +43,8 @@ async fn main() -> ExitCode {
                         ExitCode::from(1)
                     }
                 },
-                Err(err) => {
-                    eprintln!("{path}: {err}");
+                Err(_) => {
+                    eprintln!("unable to read route file");
                     ExitCode::from(2)
                 }
             },

@@ -84,6 +84,14 @@ impl Broker {
         .timeout(Duration::from_secs(5))
     }
     async fn connect(&self, protocol: Option<&str>, token: Option<&str>) -> (Ws, Value) {
+        self.connect_with_receipts(protocol, token, false).await
+    }
+    async fn connect_with_receipts(
+        &self,
+        protocol: Option<&str>,
+        token: Option<&str>,
+        strict: bool,
+    ) -> (Ws, Value) {
         let mut request = self.url.as_str().into_client_request().unwrap();
         if let Some(p) = protocol {
             request
@@ -98,11 +106,55 @@ impl Broker {
                 .map(|v| v.to_str().unwrap()),
             protocol
         );
-        let w=call(&mut ws,json!({"op":"HELLO","rid":"h","versions":[1],"token":token,"capabilities":["codec_registry","dx_extensions_v1","dx_read_v1","dx_query_v1","sbe_fixed_v1"]})).await;
+        let mut capabilities = vec![
+            "codec_registry",
+            "dx_extensions_v1",
+            "dx_read_v1",
+            "dx_query_v1",
+            "sbe_fixed_v1",
+        ];
+        if strict {
+            capabilities.push("strict_receipt");
+        }
+        let w = call(&mut ws, json!({"op":"HELLO","rid":"h","versions":[1],"token":token,"capabilities":capabilities})).await;
         assert_eq!(w["op"], "WELCOME", "{w}");
         (ws, w)
     }
 }
+// A text heartbeat can precede a binary row, even immediately after SUB_BOUND.
+// Keep one deadline across all intervening heartbeats.
+async fn delivery_bytes(
+    ws: &mut (impl futures_util::Stream<Item = tokio_tungstenite::tungstenite::Result<Message>> + Unpin),
+) -> Vec<u8> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await.unwrap().unwrap() {
+                Message::Binary(bytes) => return bytes,
+                Message::Text(text) => {
+                    let v: Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(v["op"], "HEARTBEAT", "unexpected control: {v}");
+                }
+                other => panic!("expected binary delivery, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn binary_reader_skips_only_interleaved_heartbeats() {
+    let heartbeat = Message::Text(json!({"op":"HEARTBEAT"}).to_string());
+    let mut frames = futures_util::stream::iter([
+        Ok(heartbeat.clone()),
+        Ok(heartbeat),
+        Ok(Message::Binary(vec![1, 2])),
+        Ok(Message::Binary(vec![3])),
+    ]);
+    assert_eq!(delivery_bytes(&mut frames).await, [1, 2]);
+    assert_eq!(delivery_bytes(&mut frames).await, [3]);
+}
+
 async fn recv(ws: &mut Ws) -> Value {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -899,12 +951,7 @@ async fn supplied_seven_step_bid_ask_trace_has_exact_outcomes_and_previous_versi
             level => assert_eq!(result["level"], level, "{result}"),
         }
         if !event["emit"].is_null() {
-            let frame = tokio::time::timeout(Duration::from_secs(5), reader.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            let bytes = frame.into_data();
+            let bytes = delivery_bytes(&mut reader).await;
             let delivery = sbe_fixed::decode_delivery(&bytes, 1 << 20);
             let delivery = delivery.unwrap();
             assert_eq!(delivery.previous_version, head);
@@ -1061,4 +1108,55 @@ async fn duplicate_controls_and_mixed_documents_never_claim_a_sequence() {
     assert_eq!(ack["level"], "APPLIED", "{ack}");
     assert_eq!(ack["offset"], "1");
     assert_ne!(ack["duplicate"], true);
+}
+
+/// Q02-02. Equal request IDs belong to separate connections. Consume the
+/// weaker reply last, after the subsequent sync covers its position too.
+#[tokio::test]
+async fn q02_02_equal_request_ids_preserve_each_sessions_receipt() {
+    let root = tempfile::tempdir().unwrap();
+    let (cfg, layout) = settings(Some(root.path()));
+    let broker = Broker::start(cfg).await;
+    let mut sockets = Vec::new();
+    let mut reader = broker
+        .session(Profile::Sbe, &layout)
+        .subscriber(Start::Live, None)
+        .await
+        .unwrap();
+    let mut changed = quote();
+    changed["status"] = json!("FILLED");
+    let filled = layout.from_json(Codec::Sbe, "ACME", &changed).unwrap();
+    for (seq, floor, payload) in [
+        (1, Floor::Written, SBE),
+        (2, Floor::Durable, filled.as_slice()),
+    ] {
+        let (mut ws, _) = broker
+            .connect_with_receipts(Some(SBE_SUBPROTOCOL), None, true)
+            .await;
+        let binding = call(&mut ws, bind(&layout, "publish")).await;
+        let frame = Publish {
+            topic_handle: binding["topicHandle"].as_u64().unwrap() as u32,
+            correlation: 55,
+            expected_version: None,
+            producer: Some(("ledger", seq)),
+            floor,
+            key: "ACME",
+            payload,
+        };
+        ws.send(Message::Binary(frame.encode(1 << 20).unwrap()))
+            .await
+            .unwrap();
+        // The independent reader establishes commit order without taking
+        // either publisher's ACK or relying on a scheduling delay.
+        row(&mut reader, Change::Upsert, seq, seq, payload).await;
+        sockets.push(ws);
+    }
+    for (session, offset, achieved) in [(1, "2", "DURABLE"), (0, "1", "WRITTEN")] {
+        let ack = recv(&mut sockets[session]).await;
+        assert_eq!(ack["op"], "ACK", "{ack}");
+        assert_eq!(ack["rid"], "55", "{ack}");
+        assert_eq!(ack["level"], "APPLIED", "{ack}");
+        assert_eq!(ack["offset"], offset, "{ack}");
+        assert_eq!(ack["achieved"], achieved, "{ack}");
+    }
 }

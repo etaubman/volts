@@ -1,16 +1,16 @@
 <p class="lead">Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and one example.</p>
 <p>Maintainer generation commands are in <a href="#about">About this guide</a> and <code>docs/website.md</code>.</p>
-<p id="api-coverage"><strong>561</strong> public items documented. Evidence: <strong>0</strong> live, <strong>86</strong> compiled, <strong>215</strong> parsed, <strong>4</strong> symbol-only, <strong>256</strong> linked, <strong>0</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
+<p id="api-coverage"><strong>565</strong> public items documented. Evidence: <strong>0</strong> live, <strong>86</strong> compiled, <strong>215</strong> parsed, <strong>4</strong> symbol-only, <strong>260</strong> linked, <strong>0</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
 <p>The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See <code>website/data/wire-registry.json</code>.</p>
 <h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
 <p>Counts come from <code>website/data/api-inventory.json</code> and <code>website/data/api-examples.json</code>.</p>
 <div class="tablewrap"><table id="api-surface-table"><thead><tr><th>Surface</th><th>Items documented</th><th>Compiled or live</th><th>Parsed</th><th>Linked usage</th><th>Other evidence</th></tr></thead><tbody>
 <tr><td><a href="#examples/rust-readings">Rust SDK</a></td><td>43</td><td>43</td><td>0</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#typescript">TypeScript SDK</a></td><td>184</td><td>11</td><td>0</td><td>173</td><td>0</td></tr>
-<tr><td><a href="#examples/python-readings">Python SDK</a></td><td>34</td><td>6</td><td>0</td><td>28</td><td>0</td></tr>
+<tr><td><a href="#examples/python-readings">Python SDK</a></td><td>35</td><td>6</td><td>0</td><td>29</td><td>0</td></tr>
 <tr><td><a href="#examples/c-readings">C SDK</a></td><td>9</td><td>3</td><td>0</td><td>6</td><td>0</td></tr>
 <tr><td><a href="#examples/cpp-readings">C++ SDK</a></td><td>11</td><td>0</td><td>0</td><td>11</td><td>0</td></tr>
-<tr><td><a href="#examples/java-readings">Java SDK</a></td><td>10</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
+<tr><td><a href="#examples/java-readings">Java SDK</a></td><td>13</td><td>5</td><td>0</td><td>8</td><td>0</td></tr>
 <tr><td><a href="#examples/csharp-readings">C# SDK</a></td><td>7</td><td>0</td><td>0</td><td>3</td><td>4</td></tr>
 <tr><td><a href="#sdks/sdks-negotiated-clients">Go SDK</a></td><td>15</td><td>4</td><td>0</td><td>11</td><td>0</td></tr>
 <tr><td><a href="#api/api-sdk-method">Embed API</a></td><td>14</td><td>0</td><td>0</td><td>14</td><td>0</td></tr>
@@ -21,7 +21,7 @@
 <tr><td><a href="#binary">Binary frames</a></td><td>5</td><td>0</td><td>0</td><td>5</td><td>0</td></tr>
 <tr><td><a href="#configuration">CLI and configuration</a></td><td>46</td><td>0</td><td>46</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#errors">Error codes</a></td><td>24</td><td>0</td><td>24</td><td>0</td><td>0</td></tr>
-<tr><th>Total</th><th>561</th><th>86</th><th>215</th><th>256</th><th>4</th></tr>
+<tr><th>Total</th><th>565</th><th>86</th><th>215</th><th>260</th><th>4</th></tr>
 </tbody></table></div><h2 id="api-cli-flag">Broker CLI flags<a aria-label="Link to Broker CLI flags" class="anchor" href="#api/api-cli-flag">#</a></h2><article class="api-item" id="api-cli-ws_bind" data-api-id="cli.ws_bind">
 <p class="api-name"><code>--ws-bind</code></p>
 <p><strong>Signature.</strong> <code>--ws-bind &lt;value&gt;  default 127.0.0.1:9000</code></p>
@@ -4425,6 +4425,15 @@ curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
 <p><strong>Evidence.</strong> compiled</p>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>session.topic(&quot;sensors&quot;)</code></pre></div>
+</article><article class="api-item" id="api-python-VoltsSession-send_frame" data-api-id="python.VoltsSession.send_frame">
+<p class="api-name"><code>VoltsSession.send_frame</code></p>
+<p><strong>Signature.</strong> <code>VoltsSession.send_frame(self, frame: Frame)</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.send_frame</code></td><td>VoltsSession.send_frame(self, frame: Frame)</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
+<p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
+<p><strong>Evidence.</strong> linked</p>
+<p><a href="#examples/python-readings">Python reading program: examples/python/readings.py</a></p>
 </article><article class="api-item" id="api-python-VoltsSession-receive" data-api-id="python.VoltsSession.receive">
 <p class="api-name"><code>VoltsSession.receive</code></p>
 <p><strong>Signature.</strong> <code>VoltsSession.receive(self)</code></p>
@@ -4565,6 +4574,33 @@ curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://
 <p><strong>Signature.</strong> <code>VoltsSession.connectDx</code></p>
 <p><strong>Parameters.</strong></p>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.connectDx</code></td><td>VoltsSession.connectDx</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
+<p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
+<p><strong>Evidence.</strong> linked</p>
+<p><a href="#examples/java-readings">Java reading program: examples/java/FirstReading.java</a></p>
+</article><article class="api-item" id="api-java-VoltsSession-connectStreams" data-api-id="java.VoltsSession.connectStreams">
+<p class="api-name"><code>VoltsSession.connectStreams</code></p>
+<p><strong>Signature.</strong> <code>VoltsSession.connectStreams</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.connectStreams</code></td><td>VoltsSession.connectStreams</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
+<p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
+<p><strong>Evidence.</strong> linked</p>
+<p><a href="#examples/java-readings">Java reading program: examples/java/FirstReading.java</a></p>
+</article><article class="api-item" id="api-java-VoltsSession-sendFrame" data-api-id="java.VoltsSession.sendFrame">
+<p class="api-name"><code>VoltsSession.sendFrame</code></p>
+<p><strong>Signature.</strong> <code>VoltsSession.sendFrame</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.sendFrame</code></td><td>VoltsSession.sendFrame</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
+<p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
+<p><strong>Evidence.</strong> linked</p>
+<p><a href="#examples/java-readings">Java reading program: examples/java/FirstReading.java</a></p>
+</article><article class="api-item" id="api-java-VoltsSession-receiveFrame" data-api-id="java.VoltsSession.receiveFrame">
+<p class="api-name"><code>VoltsSession.receiveFrame</code></p>
+<p><strong>Signature.</strong> <code>VoltsSession.receiveFrame</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.receiveFrame</code></td><td>VoltsSession.receiveFrame</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
 <p><strong>Evidence.</strong> linked</p>

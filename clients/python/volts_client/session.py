@@ -161,12 +161,14 @@ class VoltsSession:
     def __init__(
         self, url: str, *, client: str = "python-sdk", timeout: float = 10,
         token: str | None = None, dx: bool = False, strict_receipt: bool = False,
+        changefeed: bool = False,
     ) -> None:
         self._url = url
         self._client = client
         self._timeout = timeout
         self._token = token
-        self._dx = dx or strict_receipt
+        self._changefeed = changefeed
+        self._dx = dx or strict_receipt or changefeed
         self._strict_receipt = strict_receipt
         self._extensions: Frame = {}
         self._ws = None
@@ -203,6 +205,8 @@ class VoltsSession:
         }
         if self._dx:
             hello["capabilities"].extend(["dx_extensions_v1", "dx_read_v1", "dx_query_v1", "dx_history_v1", "dx_index_v1", "dx_queue_v1"])
+        if self._changefeed:
+            hello["capabilities"].append("dx_changefeed_v1")
         if self._strict_receipt:
             hello["capabilities"].append("strict_receipt")
         if self._token is not None:
@@ -213,6 +217,11 @@ class VoltsSession:
                 raise ValueError("expected Volts protocol version 1")
             if self._dx and isinstance(welcome.get("extensions"), dict):
                 self._extensions = welcome["extensions"]
+            if self._changefeed:
+                offer = self._extensions.get("dx_changefeed_v1")
+                if (not isinstance(offer, dict) or type(offer.get("version")) is not int
+                        or offer["version"] != 1):
+                    raise VoltsError({"op": "ERROR", "code": "UNSUPPORTED_CAPABILITY"})
             if self._strict_receipt:
                 strict = self._extensions.get("strict_receipt")
                 if (not isinstance(strict, dict) or type(strict.get("version")) is not int
@@ -232,7 +241,7 @@ class VoltsSession:
         await self.close()
         replacement = VoltsSession(
             self._url, client=self._client, token=self._token, timeout=self._timeout,
-            dx=self._dx, strict_receipt=self._strict_receipt,
+            dx=self._dx, strict_receipt=self._strict_receipt, changefeed=self._changefeed,
         )
         await replacement.open()
         return replacement
@@ -687,6 +696,27 @@ class VoltsSession:
         if self._strict_receipt and reply.get("level") == "APPLIED" and reply.get("achieved") != "DURABLE":
             raise VoltsError({**reply, "op": "ERROR", "code": "RECEIPT_UNAVAILABLE", "committed": True})
         return reply
+
+    async def send_frame(self, frame: Frame) -> None:
+        """Send a command. Consume replies and deliveries in order with receive().
+
+        Use a dedicated session, unique request IDs and one consumer.
+        """
+        self._ensure_writable()
+        rid = frame.get("rid")
+        if not isinstance(rid, str) or not rid or rid in self._pending:
+            raise ValueError("expected a unique request ID")
+        if self._strict_receipt:
+            raise ValueError("use publish() on a strict receipt session")
+        if frame.get("op") == "SUBSCRIBE_CHANGES" and not self._changefeed:
+            raise VoltsError({"op": "ERROR", "rid": rid, "code": "UNSUPPORTED_CAPABILITY"})
+        try:
+            async with asyncio.timeout(self._timeout):
+                await self._ws.send(encode_frame(frame))
+        except TimeoutError as error:
+            raise VoltsTimeoutError(op=frame.get("op"), rid=rid, cause=error) from error
+        except ConnectionClosed as error:
+            raise VoltsDisconnectError(rid=rid, cause=error) from error
 
     async def receive(self) -> Frame:
         """Read the oldest unsolicited frame across all subscriptions.

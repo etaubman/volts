@@ -335,6 +335,13 @@ impl NativeJournal {
             self.rotate()?;
         }
         let out = self.writer.as_mut().unwrap();
+        #[cfg(test)]
+        if let Some(action) = crate::faults::take("native.write") {
+            let mut frame = Vec::new();
+            record.write(&mut frame, &self.id)?;
+            crate::faults::inject_write(action, out, &frame)?;
+            // Only a delay can succeed. Continue with the normal encoder.
+        }
         record.write(out, &self.id)?;
         out.flush()?;
         fail(FailPoint::AfterNativeWrite)?;
@@ -361,6 +368,8 @@ impl NativeJournal {
             fail(FailPoint::BeforeSync)?;
             #[cfg(test)]
             tests::before_sync(self.written, self.synced)?;
+            #[cfg(test)]
+            crate::faults::hit("native.sync")?;
             self.writer.as_ref().unwrap().get_ref().sync_all()?;
             self.publish_progress(self.checkpoint_cut, self.floor)?;
             self.synced = self.written;
@@ -374,6 +383,8 @@ impl NativeJournal {
         let mut file = NamedTempFile::new_in(&self.dir)?;
         file.write_all(&header(b"VNFR", &self.id, [self.written, head, floor]))?;
         file.as_file().sync_all()?;
+        #[cfg(test)]
+        crate::faults::hit("native.frontier")?;
         file.persist(self.dir.join(FRONTIER))?;
         sync_dir(&self.dir)
     }

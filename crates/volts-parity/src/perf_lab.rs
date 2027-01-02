@@ -40,9 +40,18 @@ pub struct PerfLabReport {
 }
 
 pub fn run_perf_lab() -> Result<PerfLabReport> {
+    run_trials(if ci_mode() { 3 } else { 10 })
+}
+
+/// C05 uses the same workload as C04. Size the short CI trials separately
+/// to collect 500 adjacent throughput ratios in one predeclared run.
+pub(crate) fn run_consistency_lab() -> Result<PerfLabReport> {
+    run_trials(if ci_mode() { 501 } else { 11 })
+}
+
+fn run_trials(trials: u32) -> Result<PerfLabReport> {
     let warmup = scale(10_000);
     let events = scale(50_000);
-    let trials = if ci_mode() { 3 } else { 10 };
     let payload_bytes = 128u64;
 
     let mut trial_data = Vec::new();
