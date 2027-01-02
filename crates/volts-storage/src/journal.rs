@@ -706,6 +706,10 @@ impl JournalWriter {
         self.buffer.extend_from_slice(&crc.to_le_bytes());
         let frame_len = (self.buffer.len() - start) as u64;
         self.buffered_offset = offset;
+        #[cfg(feature = "strict-crash-tests")]
+        if offset == 1 {
+            crate::failpoint::crash_boundary(&self.dir, "buffered");
+        }
         #[cfg(feature = "route-counters")]
         crate::routes::DEFERRED_WAL
             .record(self.deferred && self.buffer.len() < DEFERRED_WRITE_BYTES);
