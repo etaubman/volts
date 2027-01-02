@@ -60,7 +60,7 @@ SUBSCRIBE_CHANGES starts at the current cut or after the supplied position. It e
 
 - Up to 256 lookup keys, up to four pending queries or retained pages per connection, 60 seconds of cursor lifetime. A page contains at most 256 rows and fits one negotiated frame. A full query retains at most 8 MiB of serialized output. Scans stop at 100,000 rows or 32 MiB of source images.
 - The default request deadline is two seconds. Requests that accept deadlineMs allow 1 through 10,000. Deadline expiry on a minimum position returns a retryable error.
-- Four extended streams per connection, 4,096 source rows and 4 MiB of retained source images per stream. Session queues hold up to four frame groups. Live processing checks the existing volatile retention log every 20 ms and yields between source changes. A lost prefix requires a fresh snapshot. The application must reconnect after policy changes.
+- Four extended streams per connection, 4,096 source rows and 4 MiB of retained source images per stream. Session queues hold up to four frame groups. Live processing checks the existing volatile retention log every 20 ms and yields between source changes. With `--dx-commit-wake`, ordinary query and changefeed workers wait on a complete-cut signal and drain immediately while behind. Joins, windows and aggregates keep the 20 ms poll. A lost prefix requires a fresh snapshot. The application must reconnect after policy changes.
 - Extension names outside this table are reserved. The catalog includes later operations to keep client-side validation and planning reproducible. See the [status and test record](../../docs/developer-experience.md) for current constraints.
 
 

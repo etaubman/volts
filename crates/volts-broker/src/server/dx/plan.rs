@@ -18,7 +18,7 @@ pub(super) struct Plan {
 #[serde(deny_unknown_fields)]
 pub(super) struct Sort {
     pub field: String,
-    dir: String,
+    pub(super) dir: String,
     nulls: Option<String>,
     #[serde(skip)]
     exact: bool,
@@ -404,6 +404,44 @@ impl Bound {
             sort,
             self.plan.limit.unwrap_or(1000)
         ])
+    }
+
+    /// Structural plan used for sharing. Includes bound literals, exact sort
+    /// mode and comparator version. Independent of the public plan hash.
+    pub(crate) fn structural_plan(&self) -> Value {
+        json!({
+            "expr": self.expr,
+            "select": self.plan.select,
+            "sort": self.plan.sort.iter().map(|s| json!({
+                "field": s.field,
+                "dir": s.dir,
+                "nulls": "last",
+                "exact": s.exact,
+            })).collect::<Vec<_>>(),
+            "limit": self.plan.limit.unwrap_or(1000),
+            "comparator": 1,
+        })
+    }
+
+    pub(crate) fn sort_identity(&self) -> Vec<crate::plan_identity::SortIdentity> {
+        self.plan
+            .sort
+            .iter()
+            .map(|s| crate::plan_identity::SortIdentity {
+                field: s.field.clone(),
+                dir: s.dir.clone(),
+                nulls: "last".into(),
+                exact: s.exact,
+            })
+            .collect()
+    }
+
+    pub(crate) fn selected_fields(&self) -> Vec<String> {
+        self.plan.select.clone()
+    }
+
+    pub(crate) fn plan_limit(&self) -> usize {
+        self.plan.limit.unwrap_or(1000)
     }
 
     /// Only equality on the actual primary field permits a point read.

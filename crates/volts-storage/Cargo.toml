@@ -6,6 +6,9 @@ license.workspace = true
 description = "R2 durable journal, checkpoints, recovery, replay, and queues"
 publish = false
 
+[features]
+route-counters = []
+
 [lib]
 path = "src/lib.rs"
 
@@ -27,6 +30,7 @@ anyhow = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 crc32c = "0.6"
+fs2 = "0.4"
 clap = { workspace = true }
 tempfile = "3.14"
 

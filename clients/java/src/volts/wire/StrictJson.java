@@ -17,6 +17,15 @@ public final class StrictJson {
     }
 
     public static TopObject parseTopObject(byte[] utf8) throws IOException {
+        return parseTopObject(utf8, false);
+    }
+
+    /** Native controls distinguish u64 numbers from decimal strings and cap bracket depth at 32. */
+    public static TopObject parseNativeControl(byte[] utf8) throws IOException {
+        return parseTopObject(utf8, true);
+    }
+
+    private static TopObject parseTopObject(byte[] utf8, boolean nativeControl) throws IOException {
         String text = new String(utf8, StandardCharsets.UTF_8);
         try (JsonReader r = new JsonReader(new StringReader(text))) {
             r.setStrictness(com.google.gson.Strictness.STRICT);
@@ -29,7 +38,7 @@ public final class StrictJson {
                 if (!keys.add(name)) {
                     throw new IOException("duplicate key");
                 }
-                out.fields.add(name, readValue(r));
+                out.fields.add(name, readValue(r, nativeControl, 1));
             }
             r.endObject();
             if (r.peek() != JsonToken.END_DOCUMENT) {
@@ -39,13 +48,18 @@ public final class StrictJson {
         }
     }
 
-    private static com.google.gson.JsonElement readValue(JsonReader r) throws IOException {
-        return switch (r.peek()) {
+    private static com.google.gson.JsonElement readValue(JsonReader r, boolean nativeControl, int depth)
+            throws IOException {
+        JsonToken token = r.peek();
+        if (nativeControl && depth >= 32 && (token == JsonToken.BEGIN_ARRAY || token == JsonToken.BEGIN_OBJECT)) {
+            throw new IOException("Native control exceeds nesting limit");
+        }
+        return switch (token) {
             case BEGIN_ARRAY -> {
                 com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
                 r.beginArray();
                 while (r.peek() != JsonToken.END_ARRAY) {
-                    arr.add(readValue(r));
+                    arr.add(readValue(r, nativeControl, depth + 1));
                 }
                 r.endArray();
                 yield arr;
@@ -59,13 +73,15 @@ public final class StrictJson {
                     if (!keys.add(n)) {
                         throw new IOException("duplicate nested key");
                     }
-                    obj.add(n, readValue(r));
+                    obj.add(n, readValue(r, nativeControl, depth + 1));
                 }
                 r.endObject();
                 yield obj;
             }
             case STRING -> new com.google.gson.JsonPrimitive(r.nextString());
             case NUMBER -> {
+                // Read just this primitive, retaining its numeric type even above Long.MAX_VALUE.
+                if (nativeControl) yield com.google.gson.JsonParser.parseReader(r);
                 String num = r.nextString();
                 try {
                     yield new com.google.gson.JsonPrimitive(Long.parseLong(num));

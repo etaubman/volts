@@ -225,6 +225,94 @@ pub struct StageTraceHub {
     dropped_unmatched: AtomicU64,
 }
 
+#[cfg(feature = "native-codecs")]
+pub(crate) type NativeSample = Option<std::sync::Arc<NativeTrace>>;
+
+/// Native owners append and enqueue under the same lock, before batch completion.
+/// Transfer a sampled record directly to live queues to avoid a post-commit race
+/// and to prevent a later replay, reconnect or topic generation from matching it.
+/// One sample measures first successful enqueue to first successful socket flush
+/// (possibly different subscribers), not client receipt or publisher ACK.
+#[cfg(feature = "native-codecs")]
+#[derive(Debug)]
+pub(crate) struct NativeTrace {
+    hub: std::sync::Arc<StageTraceHub>,
+    token: SampleToken,
+    record: Mutex<Option<TraceRecord>>,
+}
+
+#[cfg(feature = "native-codecs")]
+impl NativeTrace {
+    pub(crate) fn begin(
+        hub: &std::sync::Arc<StageTraceHub>,
+        conn: u64,
+        ord: u64,
+        topic: &str,
+    ) -> NativeSample {
+        let token = try_begin_publish(hub, conn, ord, topic)?;
+        Some(std::sync::Arc::new(Self {
+            hub: hub.clone(),
+            token,
+            record: Mutex::new(None),
+        }))
+    }
+
+    pub(crate) fn enqueue(&self) -> SampleToken {
+        mark_lane_enqueued(&self.hub, self.token);
+        self.token
+    }
+
+    fn detach(&self) -> Option<TraceRecord> {
+        self.hub
+            .active_by_token
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.token)
+    }
+
+    /// This stage includes owner validation and the requested journal operation.
+    /// In memory mode there is no WAL, and only DURABLE requires sync.
+    pub(crate) fn appended(&self, offset: u64) {
+        if let Some(mut record) = self.detach() {
+            record.touch(Mark::WalComplete);
+            record.offset = Some(offset);
+            *self.record.lock().unwrap_or_else(|e| e.into_inner()) = Some(record);
+        }
+    }
+
+    pub(crate) fn fan_out(&self) {
+        let mut guard = self.record.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(record) = guard.as_mut().filter(|r| !r.fan_out_enqueued) {
+            record.touch(Mark::FanOutEnqueued);
+            record.fan_out_enqueued = true;
+        }
+    }
+
+    pub(crate) fn flushed(&self) {
+        let record = self.record.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(mut record) = record {
+            record.touch(Mark::SessionWsFlush);
+            self.hub.finalize(record);
+        }
+    }
+}
+
+#[cfg(feature = "native-codecs")]
+impl Drop for NativeTrace {
+    fn drop(&mut self) {
+        // Rejected or canceled before append, or no surviving live reader.
+        if self
+            .record
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self.detach().is_some()
+        {
+            self.hub.dropped_unmatched.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
 static GLOBAL: OnceLock<std::sync::Arc<StageTraceHub>> = OnceLock::new();
 
 fn global() -> Option<&'static StageTraceHub> {
@@ -659,6 +747,56 @@ mod tests {
                 offset,
             }],
         );
+    }
+
+    #[cfg(feature = "native-codecs")]
+    #[test]
+    fn native_sample_tracks_first_flush_without_a_replay_lookup() {
+        let hub = std::sync::Arc::new(StageTraceHub::with_sample_every(2));
+        let first = NativeTrace::begin(&hub, 1, 0, "quotes").unwrap();
+        assert!(NativeTrace::begin(&hub, 1, 1, "quotes").is_none());
+        let token = first.enqueue();
+        mark_lane_dequeued(&hub, &[token]);
+        mark_topic_lock_held(&hub, token);
+        first.appended(7);
+        first.fan_out();
+        let second = first.clone();
+        second.fan_out();
+        // The generic batch callback can arrive before or after the flush.
+        mark_wal_complete(&hub, token);
+        bind_committed_offset(&hub, token, "quotes", 7);
+        assert!(hub.pending_by_offset.lock().unwrap().is_empty());
+        assert_eq!(hub.summary().traces_completed, 0);
+        second.flushed();
+        first.flushed();
+        drop((first, second));
+        let summary = hub.summary();
+        assert_eq!(summary.traces_completed, 1);
+        assert_eq!(summary.per_stage.len(), 6);
+        assert!(summary.per_stage.iter().all(|s| s.latency.samples == 1));
+        assert_eq!(summary.dropped_unmatched, 0);
+        assert_eq!(hub.summary().traces_completed, 0);
+    }
+
+    #[cfg(feature = "native-codecs")]
+    #[test]
+    fn native_trace_cleans_up_cancellation_filtering_and_reader_loss() {
+        let off = std::sync::Arc::new(StageTraceHub::with_sample_every(0));
+        assert!(NativeTrace::begin(&off, 1, 0, "quotes").is_none());
+        let hub = std::sync::Arc::new(StageTraceHub::with_sample_every(1));
+        drop(NativeTrace::begin(&hub, 1, 0, "quotes").unwrap());
+        let filtered = NativeTrace::begin(&hub, 1, 1, "quotes").unwrap();
+        filtered.appended(1);
+        drop(filtered);
+        let disconnected = NativeTrace::begin(&hub, 1, 2, "quotes").unwrap();
+        disconnected.appended(2);
+        disconnected.fan_out();
+        drop(disconnected);
+        assert!(hub.active_by_token.lock().unwrap().is_empty());
+        assert!(hub.pending_by_offset.lock().unwrap().is_empty());
+        let summary = hub.summary();
+        assert_eq!(summary.dropped_unmatched, 3);
+        assert_eq!(summary.traces_completed, 0);
     }
 
     #[test]

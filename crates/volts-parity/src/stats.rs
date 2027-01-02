@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::perf_lab::run_perf_lab;
+use crate::perf_lab::run_consistency_lab;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimRequest {
@@ -165,15 +165,18 @@ fn bootstrap_lower_bound(ratios: &[f64], seed: u64) -> f64 {
         return 0.0;
     }
     let n = ratios.len();
-    let resamples = 1000usize;
+    let resamples = 10_000usize;
+    let logs: Vec<_> = ratios.iter().map(|r| r.ln()).collect();
     let mut state = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
     let mut lowers = Vec::with_capacity(resamples);
     for _ in 0..resamples {
         let mut sum = 0.0;
         for _ in 0..n {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            let idx = (state as usize) % n;
-            sum += ratios[idx].ln();
+            // Scale the full word into [0, n). Modulo two observes only
+            // the alternating low bit and never samples with replacement.
+            let idx = ((u128::from(state) * n as u128) >> 64) as usize;
+            sum += logs[idx];
         }
         lowers.push((sum / n as f64).exp());
     }
@@ -182,7 +185,7 @@ fn bootstrap_lower_bound(ratios: &[f64], seed: u64) -> f64 {
 }
 
 pub fn verify_c05() -> Result<()> {
-    let perf = run_perf_lab()?;
+    let perf = run_consistency_lab()?;
     let throughputs: Vec<f64> = perf
         .trials_data
         .iter()
@@ -207,18 +210,23 @@ pub fn verify_c05() -> Result<()> {
     ];
 
     let report = validate_claims(&claims, 0xC05_C01F_2026, &throughputs);
+    let dir = Path::new("target/evidence/C05");
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join("trials.json"), serde_json::to_vec_pretty(&perf)?)?;
     if report.comparative_reference_claims_rejected < 1 {
         bail!("C05 FAIL: expected blocked comparative claim rejection");
     }
     if !report.paired_self_consistency.pass {
-        bail!("C05 FAIL: paired self-consistency below engineering margin");
+        let check = &report.paired_self_consistency;
+        bail!(
+            "C05 FAIL: paired self-consistency lower bound {:.6} below {:.2}, seed {}, throughputs {:?}",
+            check.bootstrap_lower_bound, check.engineering_margin, report.bootstrap_seed, throughputs
+        );
     }
     if report.status != "PASS" {
         bail!("C05 FAIL: status {}", report.status);
     }
 
-    let dir = Path::new("target/evidence/C05");
-    fs::create_dir_all(dir)?;
     fs::write(
         dir.join("manifest.json"),
         serde_json::to_vec_pretty(&report).context("C05 manifest")?,
@@ -232,7 +240,17 @@ pub fn verify_c05() -> Result<()> {
 
 #[cfg(test)]
 mod qualification_gaps {
-    use super::{validate_claims, ClaimRequest};
+    use super::{paired_self_consistency, validate_claims, ClaimRequest};
+
+    #[test]
+    fn bootstrap_detects_a_slow_middle_trial() {
+        // Ratios 0.5 and 2.0. A sampler forced to draw one of each
+        // would return 1.0 for every replicate, hiding the slowdown.
+        let check = paired_self_consistency(&[100., 50., 100.], 0xC05_C01F_2026);
+        assert!(!check.pass);
+        assert!((check.bootstrap_lower_bound - 0.5).abs() < 1e-12);
+        assert!(paired_self_consistency(&[100.; 501], 42).pass);
+    }
 
     #[test]
     fn f6_zero_pair_evidence_cannot_aggregate_pass() {

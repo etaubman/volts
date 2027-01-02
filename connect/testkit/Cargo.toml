@@ -1,0 +1,15 @@
+[package]
+name = "connect-testkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VOLTS Connect offline contract fixtures"
+publish = false
+
+[dependencies]
+connect-contract = { workspace = true }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "connect-testkit"
+path = "src/main.rs"

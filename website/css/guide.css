@@ -3763,6 +3763,9 @@ body[data-page=home] main {
 .use-card { display: block; border: 1px solid var(--line); border-radius: 8px; padding: 12px; color: inherit; text-decoration: none; background: var(--panel); }
 .use-card strong { display: block; margin-top: 8px; }
 .use-card span { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; }
+.use-card .use-examples { margin: 8px 0 0; padding: 8px 0 0 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.45; }
+.use-card .use-examples li { margin: 3px 0; padding-left: 2px; }
+.use-card .use-examples li::marker { color: var(--mint); }
 .use-thumb-svg { display: block; width: 100%; height: 120px; color: var(--muted); }
 @media (max-width: 720px) { .use-grid { grid-template-columns: 1fr; } }
 .prose .tablewrap,
@@ -3786,6 +3789,49 @@ body[data-page=home] main {
     overflow-wrap: normal;
     word-break: normal;
   }
+}
+.prose .tablewrap.stack-rows .stack-rows-table {
+  min-width: 0;
+  width: 100%;
+}
+.roadmap-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 12px 0 8px;
+}
+.roadmap-filters label { font-weight: 600; }
+.roadmap-filters select {
+  min-height: 36px;
+  padding: 4px 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.roadmap-filters select:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.roadmap-filter-status { color: var(--muted); margin-top: 0; }
+.roadmap-detail {
+  display: grid;
+  gap: 8px 16px;
+  margin: 8px 0 16px;
+}
+.roadmap-detail > div {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: 8px 16px;
+}
+.roadmap-detail dt { font-weight: 600; }
+.roadmap-detail dd { margin: 0; }
+.roadmap-diagram { margin: 12px 0 16px; overflow-x: auto; }
+.roadmap-diagram svg { max-width: 100%; height: auto; }
+.roadmap-sequence, .roadmap-lanes { margin: 8px 0 16px; }
+@media (max-width: 640px) {
+  .roadmap-detail > div { grid-template-columns: 1fr; }
 }
 .api-item { margin: 1.25rem 0; }
 .api-item code, .api-item pre { overflow-wrap: anywhere; }

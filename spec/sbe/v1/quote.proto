@@ -1,0 +1,16 @@
+syntax = "proto2";
+package org.volts.protobuf;
+
+message Quote {
+  enum Status {
+    OPEN = 1;
+    FILLED = 2;
+    CANCELED = 3;
+    REJECTED = 4;
+  }
+  required string symbol = 1;
+  required sfixed64 price = 2; // Scale 4
+  required fixed64 size = 3;
+  required sfixed64 eventTime = 4;
+  required Status status = 5;
+}

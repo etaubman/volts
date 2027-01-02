@@ -1,0 +1,147 @@
+{
+  "rounds": [
+    {
+      "exact": {
+        "messages": 200,
+        "rows": 201,
+        "lastQty": 200,
+        "p99AgeMs": 0.4932589999953052,
+        "maxAgeMs": 0.6521670002257451,
+        "samples": 201,
+        "arm": "exact"
+      },
+      "latest": {
+        "messages": 1,
+        "rows": 1,
+        "lastQty": 200,
+        "p99AgeMs": 22.315872000035597,
+        "maxAgeMs": 22.315872000035597,
+        "samples": 1,
+        "arm": "latest"
+      }
+    },
+    {
+      "latest": {
+        "messages": 1,
+        "rows": 1,
+        "lastQty": 200,
+        "p99AgeMs": 21.33336800034158,
+        "maxAgeMs": 21.33336800034158,
+        "samples": 1,
+        "arm": "latest"
+      },
+      "exact": {
+        "messages": 200,
+        "rows": 201,
+        "lastQty": 200,
+        "p99AgeMs": 0.4000960016128374,
+        "maxAgeMs": 0.43800499952340033,
+        "samples": 201,
+        "arm": "exact"
+      }
+    },
+    {
+      "exact": {
+        "messages": 200,
+        "rows": 201,
+        "lastQty": 200,
+        "p99AgeMs": 0.2753349999693455,
+        "maxAgeMs": 0.44751399946107995,
+        "samples": 201,
+        "arm": "exact"
+      },
+      "latest": {
+        "messages": 1,
+        "rows": 1,
+        "lastQty": 200,
+        "p99AgeMs": 22.229955000511836,
+        "maxAgeMs": 22.229955000511836,
+        "samples": 1,
+        "arm": "latest"
+      }
+    },
+    {
+      "latest": {
+        "messages": 1,
+        "rows": 1,
+        "lastQty": 200,
+        "p99AgeMs": 20.249872000931646,
+        "maxAgeMs": 20.249872000931646,
+        "samples": 1,
+        "arm": "latest"
+      },
+      "exact": {
+        "messages": 200,
+        "rows": 201,
+        "lastQty": 200,
+        "p99AgeMs": 0.22607699975196738,
+        "maxAgeMs": 0.28760200075339526,
+        "samples": 201,
+        "arm": "exact"
+      }
+    },
+    {
+      "exact": {
+        "messages": 200,
+        "rows": 201,
+        "lastQty": 200,
+        "p99AgeMs": 0.24515800032531843,
+        "maxAgeMs": 0.28266600020288024,
+        "samples": 201,
+        "arm": "exact"
+      },
+      "latest": {
+        "messages": 1,
+        "rows": 1,
+        "lastQty": 200,
+        "p99AgeMs": 22.279250999417854,
+        "maxAgeMs": 22.279250999417854,
+        "samples": 1,
+        "arm": "latest"
+      }
+    }
+  ],
+  "exactMessagesMedian": 200,
+  "latestMessagesMedian": 1,
+  "messageReduction": 0.995,
+  "exactRowsMedian": 201,
+  "latestRowsMedian": 1,
+  "rowReduction": 0.9950248756218906,
+  "latestP99AgeMs": [
+    22.315872000035597,
+    21.33336800034158,
+    22.229955000511836,
+    20.249872000931646,
+    22.279250999417854
+  ],
+  "latestMaxAgeMs": [
+    22.315872000035597,
+    21.33336800034158,
+    22.229955000511836,
+    20.249872000931646,
+    22.279250999417854
+  ],
+  "exactLastQty": [
+    200,
+    200,
+    200,
+    200,
+    200
+  ],
+  "latestLastQty": [
+    200,
+    200,
+    200,
+    200,
+    200
+  ],
+  "paced": {
+    "intervalMs": 5,
+    "writes": 200,
+    "periodMs": 250,
+    "batches": 6,
+    "rows": 6,
+    "p99AgeMs": 248.8809719998244,
+    "maxAgeMs": 248.8809719998244
+  }
+}

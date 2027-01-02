@@ -16,6 +16,8 @@ use crate::metrics::Counters;
 
 #[derive(Clone)]
 pub struct TopicRegistry {
+    #[cfg(feature = "native-codecs")]
+    pub(crate) native: Arc<crate::native::Catalog>,
     default_topic: String,
     deprecated_alias_warned: Arc<AtomicBool>,
     generation: String,
@@ -59,6 +61,8 @@ impl TopicRegistry {
         default_engine: SharedEngine,
     ) -> Self {
         Self {
+            #[cfg(feature = "native-codecs")]
+            native: Default::default(),
             default_topic,
             deprecated_alias_warned: Arc::new(AtomicBool::new(false)),
             generation,
@@ -178,6 +182,8 @@ impl TopicRegistry {
     pub async fn list_topics(&self) -> Vec<String> {
         let mut names = vec![self.default_topic.clone()];
         names.extend(self.extra.list_topic_names());
+        #[cfg(feature = "native-codecs")]
+        names.extend(self.native.topics.keys().cloned());
         names.sort();
         names.dedup();
         names
@@ -192,9 +198,18 @@ impl TopicRegistry {
         engines
     }
 
+    #[cfg(feature = "native-codecs")]
+    pub(crate) fn native_topic(&self, topic: &str) -> Option<&crate::native::Topic> {
+        self.native.topics.get(self.canonical_topic(Some(topic)))
+    }
+
     /// The engine of a topic that is already open, without opening it.
     pub fn existing(&self, topic: Option<&str>) -> Option<SharedEngine> {
         let name = self.resolve(topic);
+        #[cfg(feature = "native-codecs")]
+        if self.native.topics.contains_key(name) {
+            return None;
+        }
         if name == self.default_topic {
             return Some(self.default_engine.clone());
         }
@@ -246,6 +261,16 @@ impl TopicRegistry {
     /// never served from memory only instead. Without a data dir topics are volatile by
     /// configuration and this cannot fail.
     pub async fn engine_for(&self, topic: Option<&str>) -> Result<SharedEngine, VoltsError> {
+        // A JSON-only caller must never open a second owner or read an empty
+        // compatibility store for an already bound native generation.
+        #[cfg(feature = "native-codecs")]
+        if self.native.journaled || self.native.topics.contains_key(self.resolve(topic)) {
+            return Err(VoltsError::coded(
+                ErrorCode::Unsupported,
+                "operation unavailable for native topic",
+                false,
+            ));
+        }
         if let Some(open) = self.existing(topic) {
             return Ok(open);
         }

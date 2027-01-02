@@ -126,7 +126,7 @@ async fn default_and_enabled_idle_sessions_keep_legacy_publish() {
         welcome["extensions"]["dx_multi_topic_publish_v1"]["version"],
         1
     );
-    assert!(welcome["extensions"].get("dx_view_batch_v1").is_none());
+    assert_eq!(welcome["extensions"]["dx_view_batch_v1"]["version"], 1);
     let ack = call(
         &mut idle,
         json!({"op":"PUBLISH","rid":"p2","topic":"events","key":"B","data":{"qty":2}}),
@@ -167,12 +167,53 @@ async fn new_mode_without_negotiation_is_rejected_before_apply() {
         welcome["extensions"]["dx_multi_topic_publish_v1"]["version"],
         1
     );
-    let inactive = call(
+    let accepted = call(
         &mut offered,
         json!({"op":"PUBLISH","rid":"p","topic":"events","key":"A","data":{"qty":1},"independentTopics":true}),
     )
     .await;
-    assert_eq!(inactive["code"], "UNSUPPORTED", "{inactive}");
+    assert_eq!(accepted["op"], "ACK", "{accepted}");
+}
+
+#[tokio::test]
+async fn enabled_switches_advertise_no_new_desk_capability() {
+    let enabled = BrokerConfig {
+        desk_performance: DeskPerformanceConfig {
+            multi_topic_publish: true,
+            dx_commit_wake: true,
+            dx_view_batches: true,
+            dx_share_plans: true,
+            dx_plan_shadow: true,
+            ..DeskPerformanceConfig::default()
+        },
+        ..BrokerConfig::default()
+    };
+    let (_rt, url) = with_settings(enabled).await;
+    let (_ws, welcome) = connect(
+        &url,
+        vec![
+            "dx_extensions_v1",
+            "dx_live_query_v1",
+            "dx_multi_topic_publish_v1",
+            "dx_view_batch_v1",
+            "dx_commit_wake",
+            "dx_share_plans",
+            "dx_plan_shadow",
+        ],
+    )
+    .await;
+    let extensions = welcome["extensions"].as_object().expect("extensions");
+    assert_eq!(extensions["dx_multi_topic_publish_v1"]["version"], 1);
+    for name in ["dx_commit_wake", "dx_share_plans", "dx_plan_shadow"] {
+        assert!(
+            !extensions.contains_key(name),
+            "unimplemented capability {name} was advertised: {welcome}"
+        );
+    }
+    assert_eq!(
+        welcome["extensions"]["dx_view_batch_v1"]["version"], 1,
+        "{welcome}"
+    );
 }
 
 #[tokio::test]

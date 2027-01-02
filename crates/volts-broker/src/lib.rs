@@ -30,10 +30,11 @@ pub mod bookmarks;
 pub mod chaos_inject;
 mod checkpoint_policy;
 mod cluster;
+pub mod commit_signal;
 mod config;
 mod conflation;
 pub use view_batch::{
-    encode_window_group, EncodeRequest, LatestState, ViewEvent, ViewEventKind, ViewRow,
+    encode_window_group, EncodeRequest, LatestState, LiveLatest, ViewEvent, ViewEventKind, ViewRow,
 };
 mod defaults;
 pub mod demo;
@@ -50,9 +51,15 @@ pub mod join_feed;
 mod metrics;
 pub mod metrics_scrape;
 pub mod monitor_snapshot;
+#[cfg(feature = "native-codecs")]
+mod native;
 mod persist;
+pub mod plan_identity;
+pub mod plan_registry;
 mod principal;
 mod projection;
+mod publish_stage;
+pub mod ranked_eval;
 mod reader_isolation;
 pub mod replica_lag;
 pub mod replication;
@@ -99,6 +106,7 @@ pub use conformance_v03::verify_v03;
 
 pub use checkpoint_policy::CheckpointPolicy;
 pub use cluster::{acquire_data_dir_lock, ClusterConfig, ClusterLeadership, LeaderRecord};
+pub use commit_signal::{CommitHead, CommitSignalStats, CommitWakeReceiver};
 pub use config::BrokerConfig;
 pub use demo::DemoConfig;
 pub use desk_performance::DeskPerformanceConfig;

@@ -132,9 +132,11 @@ pub struct AppState {
     pub exact_history: bool,
     pub transactions: bool,
     pub desk_performance: crate::desk_performance::DeskPerformanceConfig,
+    pub(crate) publish_gather: Arc<crate::desk_performance::GatherStats>,
     pub(crate) queues: Arc<crate::named_queues::Catalog>,
     read_fields: Arc<crate::read_fields::Restrictions>,
     pub(crate) request_router: Arc<dx::rpc::Router>,
+    pub(crate) plan_registry: Arc<crate::plan_registry::PlanRegistry>,
 }
 
 /// Failures while opening configured resources, before either listener binds.
@@ -192,9 +194,11 @@ pub struct BrokerRuntime {
     transport_admission: Arc<crate::transport::TransportAdmission>,
     pub safety: Arc<crate::safety_gate::SafetyGate>,
     disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
+    publish_gather: Arc<crate::desk_performance::GatherStats>,
     reloader_started: Arc<AtomicBool>,
     // Both listeners must see the same topic owners, including in diagnostics.
     commit_lanes: Arc<TopicCommitLanes>,
+    plan_registry: Arc<crate::plan_registry::PlanRegistry>,
 }
 
 impl BrokerRuntime {
@@ -240,6 +244,22 @@ impl BrokerRuntime {
         let read_fields = Arc::new(
             crate::read_fields::Restrictions::new(&config).map_err(BrokerInitError::Auth)?,
         );
+        #[cfg(not(feature = "native-codecs"))]
+        if config.codec_registry
+            || !config.codec_layouts.is_empty()
+            || config.enable_protobuf
+            || config.native_mixed
+            || config.native_data_dir.is_some()
+            || config.native_no_bind
+            || config.native_read_only
+            || config.create_native_root
+        {
+            return Err(BrokerInitError::Manifest(
+                "this binary lacks --features native-codecs".into(),
+            ));
+        }
+        #[cfg(feature = "native-codecs")]
+        let layouts = crate::native::compile(&config).map_err(BrokerInitError::Manifest)?;
         let queues = Arc::new(
             crate::named_queues::Catalog::open(config.data_dir.as_deref(), &config.work_queues)
                 .map_err(BrokerInitError::Queues)?,
@@ -307,32 +327,40 @@ impl BrokerRuntime {
         engine.configure_query_indexes(&config.query_indexes);
         engine.enable_exact_history(config.exact_history);
         let engine = Arc::new(RwLock::new(engine));
-        let topics = Arc::new(
-            TopicRegistry::new(
-                config.topic_name.clone(),
-                config.topic_id.clone(),
-                config.generation.clone(),
-                counters.clone(),
-                config.volatile_retention_entries,
-                config.delivery_queue_capacity,
-                config.memory.subscriber_quote_ring_capacity,
-                config.memory.wal_group_commit_bytes,
-                config.data_dir.clone(),
-                engine.clone(),
-            )
-            .with_wal_retention(
-                config.memory.wal_retain_entries,
-                config.memory.wal_segment_bytes,
-            )
-            .with_volatile_retention_bytes(config.memory.volatile_retention_bytes)
-            .with_sow_max_keys(config.effective_sow_max_keys())
-            .with_hold_budget_bytes(config.topic_hold_max_bytes)
-            .with_snapshot_held_bytes(config.memory.snapshot_catchup_bytes)
-            .with_topic_schemas(catalog.clone())
-            .with_query_indexes(config.query_indexes.clone())
-            .with_exact_history(config.exact_history)
-            .with_join_feed(join_feed, config.join_right_topic.clone()),
-        );
+        let topics = TopicRegistry::new(
+            config.topic_name.clone(),
+            config.topic_id.clone(),
+            config.generation.clone(),
+            counters.clone(),
+            config.volatile_retention_entries,
+            config.delivery_queue_capacity,
+            config.memory.subscriber_quote_ring_capacity,
+            config.memory.wal_group_commit_bytes,
+            config.data_dir.clone(),
+            engine.clone(),
+        )
+        .with_wal_retention(
+            config.memory.wal_retain_entries,
+            config.memory.wal_segment_bytes,
+        )
+        .with_volatile_retention_bytes(config.memory.volatile_retention_bytes)
+        .with_sow_max_keys(config.effective_sow_max_keys())
+        .with_hold_budget_bytes(config.topic_hold_max_bytes)
+        .with_snapshot_held_bytes(config.memory.snapshot_catchup_bytes)
+        .with_topic_schemas(catalog.clone())
+        .with_query_indexes(config.query_indexes.clone())
+        .with_exact_history(config.exact_history)
+        .with_join_feed(join_feed, config.join_right_topic.clone());
+        #[cfg(feature = "native-codecs")]
+        let topics = {
+            let mut topics = topics;
+            topics.native = Arc::new(
+                crate::native::Catalog::open(layouts, &config, &engine, &counters)
+                    .map_err(BrokerInitError::Manifest)?,
+            );
+            topics
+        };
+        let topics = Arc::new(topics);
         if let Some(lane) = default_lane {
             lane.serve_with(topics.wal_sync.clone());
         }
@@ -345,8 +373,12 @@ impl BrokerRuntime {
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         }
         let auth = Arc::new(
-            AuthHub::open(
-                config.data_dir.as_deref(),
+            AuthHub::open_with_mode(
+                config
+                    .data_dir
+                    .as_deref()
+                    .or(config.native_data_dir.as_deref()),
+                config.native_read_only,
                 config.auth_principals.clone(),
                 counters.clone(),
                 service.clone(),
@@ -373,6 +405,7 @@ impl BrokerRuntime {
             transport_admission: Arc::new(crate::transport::TransportAdmission::default()),
             safety,
             disk_stats,
+            publish_gather: Arc::new(crate::desk_performance::GatherStats::default()),
             reloader_started: Arc::new(AtomicBool::new(false)),
             commit_lanes: Arc::new(TopicCommitLanes::with_schemas(catalog)),
             config,
@@ -393,6 +426,9 @@ impl BrokerRuntime {
             read_fields,
             queues,
             auth,
+            plan_registry: crate::plan_registry::PlanRegistry::new(
+                crate::plan_registry::next_broker_id(),
+            ),
         })
     }
 
@@ -414,6 +450,15 @@ impl BrokerRuntime {
     }
 
     fn ensure_wal_group_commit_flusher(&self) {
+        #[cfg(feature = "native-codecs")]
+        if self.config.native_data_dir.is_some()
+            && !self.config.native_read_only
+            && !self.wal_flusher_started.swap(true, Ordering::SeqCst)
+        {
+            self.topics
+                .native
+                .start_flusher(&self.config, self.shutting_down_receiver());
+        }
         if self.config.data_dir.is_none() {
             return;
         }
@@ -479,6 +524,28 @@ impl BrokerRuntime {
         }
         let mut failures =
             crate::persist::checkpoint_for_shutdown(lanes, &self.config.checkpoint_policy).await;
+        #[cfg(feature = "native-codecs")]
+        for (name, topic) in &self.topics.native.topics {
+            if !topic.durable || topic.read_only {
+                continue;
+            }
+            let _drained = topic.admissions.write().await;
+            let engine = topic.engine.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                engine
+                    .blocking_write()
+                    .native
+                    .as_mut()
+                    .expect("registered topic")
+                    .checkpoint()
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => failures.push(format!("native checkpoint {name}: {e}")),
+                Err(e) => failures.push(format!("native worker {name}: {e}")),
+            }
+        }
         if let Err(e) = self.save_service_state(&*self.engine.read().await) {
             failures.push(format!("service state: {e}"));
         }
@@ -504,8 +571,10 @@ impl BrokerRuntime {
             exact_history: self.config.exact_history,
             transactions: self.config.transactions,
             desk_performance: self.config.desk_performance.clone(),
+            publish_gather: Arc::clone(&self.publish_gather),
             queues: self.queues.clone(),
             read_fields: self.read_fields.clone(),
+            plan_registry: self.plan_registry.clone(),
             generation: self.config.generation.clone(),
             ready,
             shutting_down: self.shutting_down_tx.subscribe(),
@@ -768,6 +837,17 @@ async fn require_admin_token(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    #[cfg(feature = "native-codecs")]
+    if !state.topics.native.topics.is_empty()
+        && matches!(
+            req.uri().path(),
+            "/replication/v1/stream"
+                | "/admin/v1/replication/promote"
+                | "/admin/v1/replication/fence"
+        )
+    {
+        return (StatusCode::CONFLICT, Json(json!({"code":"UNSUPPORTED"}))).into_response();
+    }
     let Some(token) = &state.admin_token else {
         return next.run(req).await;
     };
@@ -913,6 +993,9 @@ async fn startupz(State(state): State<AppState>) -> Json<Value> {
     let generation = eng.generation.clone();
     drop(eng);
     let topics = state.topics.list_topics().await;
+    let durable = state.data_dir.is_some();
+    #[cfg(feature = "native-codecs")]
+    let durable = durable || state.topics.native.journaled;
     Json(json!({
         "status": if state.ready.load(Ordering::Relaxed) { "started" } else { "starting" },
         "probe": "startup",
@@ -920,7 +1003,7 @@ async fn startupz(State(state): State<AppState>) -> Json<Value> {
         "wsPath": WS_PATH,
         "demo": state.demo.is_some(),
         "topicCount": topics.len(),
-        "durable": state.data_dir.is_some(),
+        "durable": durable,
         "runtimeProfile": format!("{:?}", state.runtime_profile),
     }))
 }
@@ -1090,6 +1173,9 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
         generated_at_ms,
     )
     .await;
+    let mut desk = state.desk_performance.diagnostics();
+    desk["publishGather"] = state.publish_gather.snapshot();
+    desk["planRegistry"] = state.plan_registry.snapshot();
     Json(json!({
         "policyEpoch": policy_epoch,
         "runtimeProfile": format!("{:?}", state.runtime_profile),
@@ -1120,7 +1206,7 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
             state.counters.direct_single_reader.snapshot(),
         )
         .unwrap_or(json!({})),
-        "deskPerformance": state.desk_performance.diagnostics(),
+        "deskPerformance": desk,
         "deskTrace": crate::desk_performance::snapshot(),
     }))
 }
@@ -1268,7 +1354,21 @@ async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>)
         None => state.topics.all_engines().await,
     };
     let mut topics = Vec::with_capacity(engines.len());
+    #[cfg(feature = "native-codecs")]
+    for (name, topic) in &state.topics.native.topics {
+        if q.topic
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .is_none_or(|s| state.topics.canonical_name(s) == name)
+        {
+            topics.push(topic.diagnostics().await);
+        }
+    }
     for eng in engines {
+        #[cfg(feature = "native-codecs")]
+        if eng.read().await.native.is_some() {
+            continue;
+        }
         topics.push(crate::engine::shared_stats(&eng).await);
     }
     let eng = state.engine.read().await;
@@ -1277,7 +1377,7 @@ async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>)
         eng.volatile_log.retention_floor(),
         "live",
     );
-    Json(json!({
+    let report = json!({
         "counters": counters,
         "replication": state.replication.status(),
         "slowClientDefault": {
@@ -1287,7 +1387,16 @@ async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>)
         "topics": topics,
         "commitLanes": state.commit_lanes.stats(q.topic.as_deref().filter(|t| !t.is_empty())),
         "matchedStageTrace": state.stage_trace.summary_json(),
-    }))
+    });
+    #[cfg(feature = "native-codecs")]
+    let report = if !state.topics.native.topics.is_empty() {
+        let mut report = report;
+        report["codecRegistry"] = state.topics.native.diagnostics();
+        report
+    } else {
+        report
+    };
+    Json(report)
 }
 
 #[derive(Deserialize)]
@@ -1302,6 +1411,11 @@ struct SowQuery {
 type TopicRefusal = (StatusCode, Json<Value>);
 
 async fn admin_engine(state: &AppState, topic: Option<&str>) -> Result<SharedEngine, TopicRefusal> {
+    #[cfg(feature = "native-codecs")]
+    if let Some(binding) = state.topics.native_topic(topic.unwrap_or("")) {
+        binding.stats.admin_refused.fetch_add(1, Ordering::Relaxed);
+        return Err((StatusCode::CONFLICT, Json(json!({"code":"UNSUPPORTED"}))));
+    }
     state.topics.engine_for(topic).await.map_err(|e| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1676,7 +1790,25 @@ struct PublishJob {
 /// A write's request id and outcome.
 pub(crate) type WriteResult = (String, Result<Ack, VoltsError>);
 
+/// Prepare a queued write without taking an owner route or engine lock.
+fn prepare_publish_job(job: PublishJob) -> QueuedWrite {
+    let write = PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
+    let write = write.map(|mut write| {
+        write.if_absent = job.if_absent;
+        write
+    });
+    QueuedWrite {
+        rid: job.rid,
+        write,
+        receipt_floor: job.receipt_floor,
+        producer: job.producer,
+        bytes: job.bytes,
+        trace_token: job.trace_token,
+    }
+}
+
 /// An admitted write waiting for its run to be committed.
+#[derive(Debug)]
 pub(crate) struct QueuedWrite {
     pub(crate) rid: String,
     pub(crate) write: Result<PreparedWrite, VoltsError>,
@@ -2017,6 +2149,8 @@ enum Flow {
 }
 
 pub(crate) mod dx;
+#[cfg(feature = "native-codecs")]
+mod native;
 
 /// One owner of the WebSocket and of all subscription IDs on that socket.
 ///
@@ -2024,6 +2158,8 @@ pub(crate) mod dx;
 /// Once registered, a scan in `catching_up` holds live changes at the engine.
 /// Other subscriptions on this session continue to make progress meanwhile.
 struct Session {
+    #[cfg(feature = "native-codecs")]
+    native: Box<native::Connection>,
     state: AppState,
     ws: WsStream,
     out: WsOut,
@@ -2081,6 +2217,9 @@ struct Session {
     /// Negotiated application APIs. Boxed so a default `flux.json.v1` session
     /// does not carry the extension tables inline.
     dx: Box<dx::Extensions>,
+    /// Ordinal overlay for the current serial publish run. Boxed so a default
+    /// session does not carry the ring inline.
+    publish_stage: Box<crate::publish_stage::SessionPublishStage>,
 }
 
 /// Batched delivery on the session's normal lane while exactly one eligible subscription is active.
@@ -2176,7 +2315,7 @@ fn heartbeat_jitter(session_id: &str) -> Duration {
     Duration::from_millis(hasher.finish() % 500)
 }
 
-pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
+pub(crate) async fn handle_socket(ws: WsStream, state: AppState, _protocol: Option<&'static str>) {
     let queue_cap = state.delivery_queue_capacity;
     let (delivery_tx, normal_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
     let (critical_tx, critical_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
@@ -2195,6 +2334,8 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let write_vectored = socket_write_vectored(ws.get_ref());
     let egress_plan = EgressWritePlan::for_session(tls, write_vectored);
     let mut s = Session {
+        #[cfg(feature = "native-codecs")]
+        native: Box::new(native::Connection::new(_protocol)),
         state,
         ws,
         out: WsOut::with_plan(egress_plan),
@@ -2235,7 +2376,14 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         heartbeat_frame: None,
         batch_handoff: None,
         dx: Box::new(dx::Extensions::default()),
+        publish_stage: Box::new(crate::publish_stage::SessionPublishStage::default()),
     };
+    #[cfg(feature = "native-codecs")]
+    let native_wake = s.native.wake.clone();
+    #[cfg(feature = "native-codecs")]
+    let wait_native = || native_wake.notified();
+    #[cfg(not(feature = "native-codecs"))]
+    let wait_native = std::future::pending::<()>;
     let slow_kick = s.slow_kick.clone();
 
     let heartbeat_period = Duration::from_secs(2);
@@ -2276,6 +2424,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     if s.enforce_auth(revision).await == Flow::Close {
                         break;
                     }
+                }
+                _ = wait_native() => {
+                    #[cfg(feature = "native-codecs")]
+                    s.native_delivery().await;
                 }
                 _ = slow_kick.notify.notified() => {
                     s.begin_slow_close(slow_kick.take()).await;
@@ -2358,6 +2510,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     if s.enforce_auth(revision).await == Flow::Close {
                         break;
                     }
+                }
+                _ = wait_native() => {
+                    #[cfg(feature = "native-codecs")]
+                    s.native_delivery().await;
                 }
                 _ = slow_kick.notify.notified() => {
                     s.begin_slow_close(slow_kick.take()).await;
@@ -2452,6 +2608,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                         break;
                     }
                 }
+                _ = wait_native() => {
+                    #[cfg(feature = "native-codecs")]
+                    s.native_delivery().await;
+                }
                 _ = slow_kick.notify.notified() => {
                     s.begin_slow_close(slow_kick.take()).await;
                 }
@@ -2522,6 +2682,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     if s.enforce_auth(revision).await == Flow::Close {
                         break;
                     }
+                }
+                _ = wait_native() => {
+                    #[cfg(feature = "native-codecs")]
+                    s.native_delivery().await;
                 }
                 _ = slow_kick.notify.notified() => {
                     s.begin_slow_close(slow_kick.take()).await;
@@ -3075,6 +3239,8 @@ impl Session {
             hub.applied(&self.auth_slot, revision);
             return Flow::Continue;
         }
+        #[cfg(feature = "native-codecs")]
+        self.invalidate_native(revision).await;
         let principal = self.cred.as_ref().map(|c| c.principal.clone());
         let actor = principal.as_deref().unwrap_or("anonymous").to_string();
         if let Err(denial) = hub.check_session(self.cred.as_ref()) {
@@ -3460,41 +3626,166 @@ impl Session {
     /// error in its original position so replies still follow the write run.
     async fn queue_publish(&mut self, topic: Arc<str>, job: PublishJob) {
         self.pipeline.mark(PublishPipelineStage::Preparation);
+        if self.multi_topic_staging_eligible(&job) {
+            self.queue_independent_publish(topic, job).await;
+            return;
+        }
+        if self.publish_stage.independent {
+            self.flush_independent_publishes().await;
+            self.publish_stage.independent = false;
+        }
         if self.run_topic.as_deref() != Some(topic.as_ref()) {
             self.flush_publish_barrier().await;
             self.flush_ready_replies().await;
             if self.publish_hot.as_ref().is_none_or(|c| c.topic != topic) {
                 self.run_budget = PublishRunBudget::default();
             }
-            self.run_topic = Some(topic);
+            self.run_topic = Some(topic.clone());
         } else if self.run.len() >= self.run_budget.limit {
             self.flush_publishes().await;
             self.flush_ready_replies().await;
             // A normal flush takes the previous run's topic. This job starts a
             // new run even if it is the last publish before the next barrier.
-            self.run_topic = Some(topic);
+            self.run_topic = Some(topic.clone());
         }
-        let write =
-            PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
-        let write = write.map(|mut write| {
-            write.if_absent = job.if_absent;
-            write
-        });
-        self.run.push(Some(QueuedWrite {
-            rid: job.rid,
-            write,
-            receipt_floor: job.receipt_floor,
-            producer: job.producer,
-            bytes: job.bytes,
-            trace_token: job.trace_token,
-        }));
+        let expected = job.expected;
+        let queued = prepare_publish_job(job);
+        self.publish_stage
+            .record_prepared(crate::publish_stage::PrepareSpec {
+                rid: queued.rid.clone(),
+                topic: topic.clone(),
+                bytes: queued.bytes,
+                receipt_floor: queued.receipt_floor,
+                producer: queued.producer.clone(),
+                expected,
+                trace_ord: self.trace_publish_ord.wrapping_sub(1),
+            });
+        self.run.push(Some(queued));
+    }
+
+    fn multi_topic_staging_eligible(&self, job: &PublishJob) -> bool {
+        self.state.desk_performance.multi_topic_publish
+            && self.dx.desk.multi_topic
+            && self.dx.desk.independent_request
+            && self.my_sids.is_empty()
+            && !self.strict_receipt
+            && job.receipt_floor.is_none()
+            && job.producer.is_none()
+            && self.state.data_dir.is_none()
+    }
+
+    async fn queue_independent_publish(&mut self, topic: Arc<str>, job: PublishJob) {
+        if !self.run.is_empty() {
+            self.migrate_serial_run_into_gather();
+        }
+        let expected = job.expected;
+        let queued = prepare_publish_job(job);
+        self.publish_stage
+            .record_prepared(crate::publish_stage::PrepareSpec {
+                rid: queued.rid.clone(),
+                topic: topic.clone(),
+                bytes: queued.bytes,
+                receipt_floor: queued.receipt_floor,
+                producer: queued.producer.clone(),
+                expected,
+                trace_ord: self.trace_publish_ord.wrapping_sub(1),
+            });
+        let ordinal = *self
+            .publish_stage
+            .run_ordinals
+            .last()
+            .expect("prepared ordinal");
+        if !self
+            .publish_stage
+            .gather
+            .stage(topic.clone(), ordinal, queued.bytes)
+        {
+            self.flush_independent_publishes().await;
+            let _ = self
+                .publish_stage
+                .gather
+                .stage(topic, ordinal, queued.bytes);
+        }
+        self.publish_stage.independent = true;
+        self.publish_stage.gather.active = true;
+        self.publish_stage.hold_write(queued);
+        self.dx.desk.independent_request = false;
+    }
+
+    fn migrate_serial_run_into_gather(&mut self) {
+        let Some(topic) = self.run_topic.take() else {
+            return;
+        };
+        let jobs = std::mem::take(&mut self.run);
+        let ordinals = std::mem::take(&mut self.publish_stage.run_ordinals);
+        for (job, ordinal) in jobs.into_iter().flatten().zip(ordinals) {
+            let _ = self
+                .publish_stage
+                .gather
+                .stage(topic.clone(), ordinal, job.bytes);
+            self.publish_stage.held_writes.push((ordinal, job));
+        }
+        self.publish_stage.gather.active = true;
+        self.publish_stage.independent = true;
     }
 
     async fn flush_publish_barrier(&mut self) {
         // The current run may itself park. Include it before emitting a
         // schema error, a batch receipt, or a reply from another topic.
+        self.flush_independent_publishes().await;
         self.flush_publishes().await;
         self.drain_all_strict_pending().await;
+    }
+
+    async fn flush_independent_publishes(&mut self) {
+        if !self.run.is_empty() && self.publish_stage.gather.active {
+            self.migrate_serial_run_into_gather();
+        }
+        if self.publish_stage.gather.is_empty() {
+            return;
+        }
+        let (runs, counts) = self.publish_stage.gather.take_ready_runs();
+        self.state.publish_gather.record(&counts);
+        self.publish_stage.hold_replies = true;
+        for (topic, ordinals) in runs {
+            self.run_topic = Some(topic);
+            self.run = self.publish_stage.take_held_run(&ordinals);
+            self.publish_stage.run_ordinals = ordinals;
+            self.flush_publishes().await;
+            if self.broken {
+                self.publish_stage.mark_unknown();
+                return;
+            }
+        }
+        self.publish_stage.hold_replies = false;
+        let ready = self.publish_stage.sink.take_ready_prefix();
+        let mut transmitted = 0u64;
+        let mut rejected = 0u64;
+        let timeouts = HashMap::new();
+        for (rid, result) in ready {
+            self.feed_committed_result(
+                &rid,
+                result,
+                None,
+                &timeouts,
+                &mut transmitted,
+                &mut rejected,
+            )
+            .await;
+        }
+        if transmitted > 0 {
+            self.state
+                .counters
+                .transmitted
+                .fetch_add(transmitted, Ordering::Relaxed);
+        }
+        if rejected > 0 {
+            self.state
+                .counters
+                .rejected
+                .fetch_add(rejected, Ordering::Relaxed);
+        }
+        self.publish_stage.gather.active = false;
     }
 
     async fn drain_all_strict_pending(&mut self) {
@@ -3713,6 +4004,7 @@ impl Session {
         };
         self.pipeline.mark(PublishPipelineStage::OwnerEnqueue);
         let mut jobs = std::mem::take(&mut self.run);
+        self.publish_stage.hand_off_run();
         if self.state.stage_trace.enabled() {
             for j in jobs.iter().flatten() {
                 if let Some(token) = j.trace_token {
@@ -3724,10 +4016,22 @@ impl Session {
             Ok(route) => route,
             Err(e) => {
                 self.drain_all_strict_pending().await;
+                let mut failed = Vec::new();
                 for j in jobs.drain(..).flatten() {
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                    failed.push((j.rid.clone(), Err(e.clone())));
                     self.feed_value(&volts_error_frame(&j.rid, &e)).await;
                 }
+                if !self.publish_stage.complete_run(&failed) {
+                    self.publish_stage.mark_unknown();
+                    self.broken = true;
+                    return;
+                }
+                if self.publish_stage.hold_replies {
+                    self.run = cap_run_writes_buffer(jobs);
+                    return;
+                }
+                let _ = self.publish_stage.take_ready_prefix();
                 self.run = cap_run_writes_buffer(jobs);
                 return;
             }
@@ -3746,6 +4050,7 @@ impl Session {
             } else {
                 Vec::new()
             };
+        let job_rids: Vec<String> = jobs.iter().flatten().map(|j| j.rid.clone()).collect();
         let outcome_bytes_estimate: usize = jobs.iter().flatten().map(|j| j.bytes).sum();
         let spare = if results_base == 0 {
             std::mem::take(&mut results)
@@ -3757,17 +4062,42 @@ impl Session {
             Err(OutcomeUnknown) => {
                 // Closing without replies is how a client learns that a write may or may not
                 // have been applied.
+                self.publish_stage.mark_unknown();
                 self.run = Vec::new();
                 self.run_results = results;
                 self.broken = true;
                 return;
             }
         };
+        if !crate::publish_stage::results_match_rids(
+            job_rids.iter().map(String::as_str),
+            &committed.results,
+        ) || !self.publish_stage.complete_run(&committed.results)
+        {
+            self.publish_stage.mark_unknown();
+            self.run = Vec::new();
+            self.run_results = results;
+            self.broken = true;
+            return;
+        }
+        if self.publish_stage.hold_replies {
+            self.run = cap_run_writes_buffer(committed.writes);
+            self.run_results = results;
+            return;
+        }
+        let ready = self.publish_stage.take_ready_prefix();
+        if ready.len() != committed.results.len() {
+            self.publish_stage.mark_unknown();
+            self.run = Vec::new();
+            self.run_results = results;
+            self.broken = true;
+            return;
+        }
         self.run = cap_run_writes_buffer(committed.writes);
         if results_base == 0 {
-            results = committed.results;
+            results = ready;
         } else {
-            results.extend(committed.results);
+            results.extend(ready);
         }
         let durable = committed.journaled;
         self.run_budget
@@ -4223,6 +4553,15 @@ impl Session {
         };
         let text = match msg {
             WsMessage::Text(t) => t,
+            #[cfg(feature = "native-codecs")]
+            WsMessage::Binary(bytes) if self.native.negotiated && self.active => {
+                self.state.counters.received.fetch_add(1, Ordering::Relaxed);
+                self.turn.ops += 1;
+                self.turn.bytes += bytes.len();
+                self.flush_publish_barrier().await;
+                self.native_publish(&bytes).await;
+                return Flow::Continue;
+            }
             WsMessage::Ping(payload) => {
                 self.out.push_pong(&payload);
                 self.flush().await;
@@ -4239,6 +4578,12 @@ impl Session {
         self.turn.ops += 1;
         let frame_bytes = text.len();
         self.turn.bytes += frame_bytes;
+        #[cfg(feature = "native-codecs")]
+        if !self.state.topics.native.topics.is_empty() {
+            if let Some(flow) = self.native_text(text.as_str()).await {
+                return flow;
+            }
+        }
         if self.active && (text.contains("independentTopics") || text.contains("\"delivery\"")) {
             if let Ok(raw) = serde_json::from_str::<Value>(text.as_str()) {
                 if let Some(err) = crate::desk_performance::reject_new_mode(
@@ -4250,6 +4595,12 @@ impl Session {
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                     self.feed_value(&err).await;
                     return Flow::Continue;
+                }
+                if raw.get("op").and_then(Value::as_str) == Some("PUBLISH")
+                    && raw.get("independentTopics") == Some(&Value::Bool(true))
+                    && self.dx.desk.multi_topic
+                {
+                    self.dx.desk.independent_request = true;
                 }
             }
         }
@@ -4422,6 +4773,12 @@ impl Session {
                 self.feed_value(&err).await;
                 return Flow::Continue;
             }
+            if value.get("op").and_then(Value::as_str) == Some("PUBLISH")
+                && value.get("independentTopics") == Some(&Value::Bool(true))
+                && self.dx.desk.multi_topic
+            {
+                self.dx.desk.independent_request = true;
+            }
         }
         let cmd = match parse_command_owned(value) {
             Ok(c) => c,
@@ -4530,6 +4887,19 @@ impl Session {
                     self.state.transactions,
                     !self.state.queues.is_empty(),
                 );
+                // Legacy WELCOME echoes client capability strings. These names
+                // require explicit server agreement, including in JSON builds.
+                if let Some(list) = welcome["capabilities"].as_array_mut() {
+                    list.retain(|c| {
+                        c != "codec_registry"
+                            && c != volts_protocol::native::SBE_SUBPROTOCOL
+                            && c != volts_protocol::native::PROTOBUF_SUBPROTOCOL
+                            && c != volts_protocol::sbe_fixed::CAPABILITY
+                            && c != volts_protocol::sbe_fixed::SUBPROTOCOL
+                    });
+                }
+                #[cfg(feature = "native-codecs")]
+                self.native.negotiate(&capabilities, &mut welcome);
                 if let Some(versions) = welcome.get_mut("extensions") {
                     self.dx
                         .desk
@@ -5053,7 +5423,10 @@ impl Session {
         extras: SubscribeExtras,
     ) {
         self.settle_prepared(&sid).await;
-        if self.dx.rpc.owns(&sid) || self.dx.live.handles.contains_key(&sid) {
+        let duplicate = self.dx.rpc.owns(&sid);
+        #[cfg(feature = "native-codecs")]
+        let duplicate = duplicate || self.native.subs.contains_key(&sid);
+        if duplicate || self.dx.live.handles.contains_key(&sid) {
             self.feed_value(&self.bad_schema(&rid, "duplicate subscription"))
                 .await;
             return;
@@ -5341,6 +5714,7 @@ impl Session {
         }
         // Merely reaching a read budget is not an ordering barrier. Leave
         // strict receipts in the bounded FIFO across publisher-only turns.
+        self.flush_independent_publishes().await;
         self.flush_publishes().await;
         if flow == Flow::Close {
             self.drain_all_strict_pending().await;
@@ -5780,6 +6154,19 @@ impl Session {
         let default = self.state.topics.default_topic();
         let pattern = value.get("topic").and_then(Value::as_str);
         spec.topics = resolve_topics(pattern, &spec.topics, &catalog, default);
+        // Single-topic native viewports are handled before this legacy path.
+        #[cfg(feature = "native-codecs")]
+        if spec
+            .topics
+            .iter()
+            .any(|t| self.state.topics.native_topic(t).is_some())
+        {
+            self.feed_value(
+                &json!({"op":"ERROR","rid":rid,"code":"UNSUPPORTED","retryable":false}),
+            )
+            .await;
+            return;
+        }
         for topic in &spec.topics {
             if let Some(err) = self.auth_denial(Action::Subscribe, topic, &rid, Some(&sub_id)) {
                 self.feed_value(&err).await;
@@ -6626,6 +7013,56 @@ mod tests {
         assert_eq!(results[3].0, "ok-3");
         assert!(results[3].1.is_ok());
         assert!(run.is_empty());
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
+    async fn split_hold_keeps_prepared_errors_at_positions_two_and_five() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "2");
+        let state = state(BrokerConfig::default());
+        let engine = state.engine.clone();
+        let bad = VoltsError::coded(ErrorCode::BadSchema, "missing data", false);
+        let mut run = vec![
+            queued("r0".into(), 64),
+            Some(QueuedWrite {
+                rid: "r1".into(),
+                write: Err(bad.clone()),
+                receipt_floor: None,
+                producer: None,
+                bytes: 64,
+                trace_token: None,
+            }),
+            queued("r2".into(), 64),
+            queued("r3".into(), 64),
+            Some(QueuedWrite {
+                rid: "r4".into(),
+                write: Err(bad),
+                receipt_floor: None,
+                producer: None,
+                bytes: 64,
+                trace_token: None,
+            }),
+            queued("r5".into(), 64),
+        ];
+        let mut results = Vec::new();
+        commit_run(&engine, &mut run, &mut results).await;
+        assert_eq!(results.len(), 6);
+        assert_eq!(results[0].0, "r0");
+        assert_eq!(results[0].1.as_ref().unwrap().offset, 1);
+        assert_eq!(results[1].0, "r1");
+        assert!(results[1].1.is_err());
+        assert_eq!(results[2].0, "r2");
+        assert_eq!(results[2].1.as_ref().unwrap().offset, 2);
+        assert_eq!(results[3].0, "r3");
+        assert_eq!(results[3].1.as_ref().unwrap().offset, 3);
+        assert_eq!(results[4].0, "r4");
+        assert!(results[4].1.is_err());
+        assert_eq!(results[5].0, "r5");
+        assert_eq!(results[5].1.as_ref().unwrap().offset, 4);
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
     }

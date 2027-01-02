@@ -1,7 +1,8 @@
 //! Retained-log views. No additional indexing or listeners on the publish path.
 use super::*;
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, AtomicUsize};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use volts_model::RetainedEntry;
 
@@ -28,6 +29,10 @@ pub(in crate::server) struct Streams {
     pub(in crate::server) handles: HashMap<String, Handle>,
     epochs: Arc<AtomicU32>,
     output: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    protected: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    market: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    queued_bytes: Arc<AtomicUsize>,
+    split_output: bool,
 }
 pub(in crate::server) struct Handle {
     opening: Option<String>,
@@ -48,6 +53,8 @@ pub(in crate::server) struct Batch {
     epoch: u32,
     frames: Vec<Value>,
     closed: bool,
+    bytes: usize,
+    sequenced: bool,
 }
 fn allocate_epoch(epochs: &AtomicU32) -> Result<u32, Fault> {
     epochs
@@ -57,8 +64,63 @@ fn allocate_epoch(epochs: &AtomicU32) -> Result<u32, Fault> {
 }
 
 impl Streams {
+    fn ensure_output(&mut self, split: bool) {
+        self.split_output = split;
+        if split {
+            if self.protected.is_none() {
+                self.protected = Some(mpsc::channel(4));
+            }
+            if self.market.is_none() {
+                self.market = Some(mpsc::channel(4));
+            }
+        } else if self.output.is_none() {
+            self.output = Some(mpsc::channel(4));
+        }
+    }
+
+    fn sink_for(&self, feed: bool) -> mpsc::Sender<Batch> {
+        if self.split_output {
+            if feed {
+                self.protected.as_ref().expect("protected queue").0.clone()
+            } else {
+                self.market.as_ref().expect("market queue").0.clone()
+            }
+        } else {
+            self.output.as_ref().expect("output queue").0.clone()
+        }
+    }
+
     pub(in crate::server) async fn receive(&mut self) -> Option<Batch> {
-        self.output.as_mut()?.1.recv().await
+        if self.split_output {
+            if let Some((_, rx)) = self.protected.as_mut() {
+                if let Ok(batch) = rx.try_recv() {
+                    self.release_bytes(batch.bytes);
+                    return Some(batch);
+                }
+            }
+            let batch = match (self.protected.as_mut(), self.market.as_mut()) {
+                (Some((_, protected)), Some((_, market))) => {
+                    tokio::select! {
+                        biased;
+                        batch = protected.recv() => batch,
+                        batch = market.recv() => batch,
+                    }
+                }
+                (Some((_, protected)), None) => protected.recv().await,
+                (None, Some((_, market))) => market.recv().await,
+                (None, None) => None,
+            }?;
+            self.release_bytes(batch.bytes);
+            return Some(batch);
+        }
+        let batch = self.output.as_mut()?.1.recv().await?;
+        self.release_bytes(batch.bytes);
+        Some(batch)
+    }
+
+    fn release_bytes(&self, bytes: usize) {
+        self.queued_bytes
+            .fetch_sub(bytes.min(self.queued_bytes.load(Relaxed)), Relaxed);
     }
 }
 
@@ -138,6 +200,7 @@ impl Session {
             }
             self.feed_value(&frame).await;
         }
+        let _ = batch.sequenced;
         if batch.closed {
             self.dx.live.handles.remove(&batch.sid);
         }
@@ -262,12 +325,17 @@ impl Session {
         let policy = self.state.auth.revision();
         let streams = &mut self.dx.live;
         let epoch = allocate_epoch(&streams.epochs)?;
-        let sink = streams
-            .output
-            .get_or_insert_with(|| mpsc::channel(4))
-            .0
-            .clone();
+        streams.ensure_output(self.state.desk_performance.dx_commit_wake);
+        let sink = streams.sink_for(cap == FEED);
+        let queued_bytes = streams.queued_bytes.clone();
         let (tx, commands) = mpsc::channel(2);
+        let shadow = shadow_context(
+            &self.state,
+            self.cred.as_ref(),
+            &topic,
+            &engine,
+            fields.as_ref(),
+        );
         let mut stream = Stream {
             transactions: self.dx.transaction,
             compact_moves: streams.enabled.contains(MOVES),
@@ -296,6 +364,15 @@ impl Session {
             window: None,
             source: req.clone(),
             policy,
+            shadow,
+            commit_wake: self.state.desk_performance.dx_commit_wake,
+            wake: None,
+            wake_mode: false,
+            queued_bytes,
+            fairness: self.state.desk_performance.dx_commit_wake,
+            latest: None,
+            latest_origin: tokio::time::Instant::now(),
+            latest_emitted: 0,
         };
         let task = tokio::spawn(async move {
             if let Err(reason) = stream.run(req.clone(), commands).await {
@@ -348,9 +425,86 @@ struct Stream {
     window: Option<(usize, usize)>,
     source: Value,
     policy: u64,
+    shadow: Option<ShadowAttach>,
+    commit_wake: bool,
+    wake: Option<crate::commit_signal::CommitWakeReceiver>,
+    wake_mode: bool,
+    queued_bytes: Arc<AtomicUsize>,
+    fairness: bool,
+    latest: Option<crate::view_batch::LiveLatest>,
+    latest_origin: tokio::time::Instant,
+    latest_emitted: u64,
+}
+
+struct ShadowAttach {
+    registry: Arc<crate::plan_registry::PlanRegistry>,
+    enabled: bool,
+    canonical_topic: String,
+    access: crate::plan_identity::AccessIdentity,
+    incarnation: String,
+    waiter: u64,
+    token: Arc<std::sync::Mutex<Option<u64>>>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        if let Some(shadow) = &self.shadow {
+            if let Some(token) = *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) {
+                shadow.registry.cancel_waiter(token, shadow.waiter);
+            }
+        }
+    }
 }
 
 impl Stream {
+    fn start_shadow(&mut self, req: &Value, plan: &Bound, checkpoint: bool) {
+        let Some(shadow) = self.shadow.as_ref() else {
+            return;
+        };
+        if !shadow.enabled {
+            return;
+        }
+        let op = req["op"].as_str().unwrap_or("");
+        if crate::plan_identity::eligible_live_query(op, checkpoint).is_err() {
+            return;
+        }
+        let identity = crate::plan_identity::PlanIdentity::from_descriptor(
+            crate::plan_identity::PlanDescriptor {
+                broker_id: shadow.registry.broker_id(),
+                topic: shadow.canonical_topic.clone(),
+                partition: "0".into(),
+                generation: self.generation.clone(),
+                engine_incarnation: shadow.incarnation.clone(),
+                schema_hash: self
+                    .schema
+                    .as_deref()
+                    .map(|schema| schema.hash().to_string()),
+                access: shadow.access.clone(),
+                predicate: plan.structural_plan(),
+                select: plan.selected_fields(),
+                sort: plan.sort_identity(),
+                limit: plan.plan_limit(),
+                comparator_version: crate::plan_identity::COMPARATOR_VERSION,
+            },
+        );
+        let registry = shadow.registry.clone();
+        let waiter = shadow.waiter;
+        match registry.begin_attach(identity, waiter, true) {
+            crate::plan_registry::AttachDecision::Build { token } => {
+                *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) = Some(token);
+                registry.mark_ready(token);
+            }
+            crate::plan_registry::AttachDecision::Wait { token }
+            | crate::plan_registry::AttachDecision::Join { token } => {
+                *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) = Some(token);
+                tokio::spawn(async move {
+                    let _ = registry.wait_ready(token).await;
+                });
+            }
+            crate::plan_registry::AttachDecision::Private { .. } => {}
+        }
+    }
+
     fn source_limit(&self) -> usize {
         if self.join.is_some() {
             JOIN_ROWS
@@ -398,12 +552,21 @@ impl Stream {
                 return Err(BUDGET);
             }
         }
+        if self.fairness {
+            let queued = self.queued_bytes.load(Relaxed);
+            if queued.saturating_add(bytes) > BYTES {
+                return Err(BUDGET);
+            }
+            self.queued_bytes.fetch_add(bytes, Relaxed);
+        }
         self.sink
             .send(Batch {
                 sid: self.sid.clone(),
                 epoch,
                 frames,
                 closed,
+                bytes,
+                sequenced: false,
             })
             .await
             .map_err(|_| DONE)
@@ -705,6 +868,23 @@ impl Stream {
             ensure(req.get("start").is_none() || req["start"] == "snapshot")?;
         }
         let deadline = integer(&req, "deadlineMs", 2000, 10000)?;
+        self.wake_mode = self.commit_wake
+            && matches!(
+                req["op"].as_str(),
+                Some("SUBSCRIBE_QUERY" | "SUBSCRIBE_CHANGES")
+            )
+            && self.join.is_none()
+            && self.buckets.is_none()
+            && self.groups.is_none();
+        crate::desk_performance::sample_live(
+            &self.generation,
+            self.offset,
+            if self.wake_mode { "wake" } else { "poll" },
+            true,
+        );
+        if self.wake_mode {
+            self.register_wake().await?;
+        }
         timeout_at(
             Instant::now() + Duration::from_millis(deadline),
             self.snapshot(),
@@ -714,6 +894,7 @@ impl Stream {
         if let Some(join) = &mut self.join {
             join.initialize(&self.images, &plan).await?;
         }
+        self.start_shadow(&req, &plan, checkpoint.is_some());
         use sha2::{Digest, Sha256};
         let hash = hex::encode(Sha256::digest(
             json!([
@@ -742,7 +923,18 @@ impl Stream {
             ])
             .to_string(),
         ));
+        if req["op"] == "SUBSCRIBE_QUERY" && req["delivery"] == "latest" {
+            let period = crate::view_batch::requested_period(&req);
+            let phase = crate::view_batch::phase_for(&self.sid, period);
+            self.latest = Some(crate::view_batch::LiveLatest::new(period, phase));
+            self.latest_origin = tokio::time::Instant::now();
+        }
         let mut accepted = json!({"op":"ACCEPTED","sid":self.sid,"rid":req["rid"],"epoch":self.epoch,"queryRevision":1,"planHash":hash,"sourceCut":self.cuts()});
+        if let Some(latest) = &self.latest {
+            accepted["delivery"] = json!("latest");
+            accepted["scope"] = json!("replaceable_state");
+            accepted["periodMs"] = json!(latest.period_ms);
+        }
         if let Some((previous, offset)) = checkpoint {
             // No retained view is identified by a position alone. Always rebuild
             // the authorized projection, even when the offset equals the head.
@@ -777,22 +969,320 @@ impl Stream {
             self.append_snapshot(&mut frames);
         }
         self.send(frames, false).await?;
+        self.latest_emitted = self.offset;
+        if self.wake_mode {
+            self.run_wake(&mut plan, is_feed, aggregate, &mut edits)
+                .await
+        } else {
+            self.run_poll(&mut plan, is_feed, aggregate, &mut edits)
+                .await
+        }
+    }
+
+    async fn register_wake(&mut self) -> Result<(), Fault> {
+        let mut owner = self.engine.write().await;
+        let (rx, head) = owner.register_commit_wake();
+        if head.invalidated {
+            return Err(GAP);
+        }
+        self.wake = Some(rx);
+        Ok(())
+    }
+
+    async fn run_poll(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
         let mut clock = tokio::time::interval(Duration::from_millis(20));
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _=clock.tick()=>self.advance(&plan,is_feed).await?,
+                _=clock.tick()=>{
+                    self.advance(plan,is_feed).await?;
+                    self.flush_latest_if_due(plan).await?;
+                }
                 command=edits.recv()=>{
-                    let Some(command)=command else{return Ok(())};
-                    if is_feed||aggregate||self.join.is_some()||self.buckets.is_some(){self.send(vec![error(command["rid"].as_str().ok_or(BAD)?,BAD)],false).await?;continue}
-                    let rid=command["rid"].as_str().ok_or(BAD)?;
-                    if let Err(code)=self.modify(&command,&mut plan).await{
-                        self.send(vec![error(rid,code)],false).await?;
-                        if !matches!(code,BAD|CONFLICT|"NOT_ENTITLED") {return Err(code)}
+                    if command.is_none() {
+                        return Ok(());
                     }
+                    self.handle_edit(command, plan, is_feed, aggregate).await?;
                 }
             }
         }
+    }
+
+    async fn run_wake(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
+        loop {
+            self.drain_behind(plan, is_feed, aggregate, edits).await?;
+            let observed = {
+                let rx = self.wake.as_mut().ok_or(GAP)?;
+                rx.mark_seen()
+            };
+            if observed.invalidated || observed.generation != self.generation {
+                return Err(GAP);
+            }
+            if self.behind().await? {
+                continue;
+            }
+            self.flush_latest_if_due(plan).await?;
+            enum WakeEvent {
+                Head(Result<crate::commit_signal::CommitHead, crate::commit_signal::CommitHead>),
+                Edit(Option<Value>),
+                Deadline,
+            }
+            let wait = self.latest_wait();
+            let event = {
+                let rx = self.wake.as_mut().ok_or(GAP)?;
+                tokio::select! {
+                    changed = rx.changed() => WakeEvent::Head(changed),
+                    command = edits.recv() => WakeEvent::Edit(command),
+                    _ = tokio::time::sleep(wait) => WakeEvent::Deadline,
+                }
+            };
+            match event {
+                WakeEvent::Head(changed) => {
+                    let head = changed.map_err(|_| GAP)?;
+                    if head.invalidated || head.generation != self.generation {
+                        return Err(GAP);
+                    }
+                }
+                WakeEvent::Edit(command) => {
+                    if command.is_none() {
+                        return Ok(());
+                    }
+                    self.handle_edit(command, plan, is_feed, aggregate).await?;
+                }
+                WakeEvent::Deadline => {
+                    self.flush_latest_if_due(plan).await?;
+                }
+            }
+        }
+    }
+
+    async fn drain_behind(
+        &mut self,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+        edits: &mut mpsc::Receiver<Value>,
+    ) -> Result<(), Fault> {
+        loop {
+            if let Ok(command) = edits.try_recv() {
+                self.handle_edit(Some(command), plan, is_feed, aggregate)
+                    .await?;
+            }
+            if !self.behind().await? {
+                return Ok(());
+            }
+            self.advance(plan, is_feed).await?;
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn behind(&self) -> Result<bool, Fault> {
+        let owner = self.engine.read().await;
+        if owner.generation != self.generation || owner.committed_offset() < self.offset {
+            return Err(GAP);
+        }
+        Ok(owner.committed_offset() > self.offset)
+    }
+
+    async fn handle_edit(
+        &mut self,
+        command: Option<Value>,
+        plan: &mut Bound,
+        is_feed: bool,
+        aggregate: bool,
+    ) -> Result<(), Fault> {
+        let Some(command) = command else {
+            return Ok(());
+        };
+        if is_feed || aggregate || self.join.is_some() || self.buckets.is_some() {
+            self.send(vec![error(command["rid"].as_str().ok_or(BAD)?, BAD)], false)
+                .await?;
+            return Ok(());
+        }
+        let rid = command["rid"].as_str().ok_or(BAD)?;
+        if self.latest.is_some() {
+            self.flush_latest(plan, true).await?;
+        }
+        if let Err(code) = self.modify(&command, plan).await {
+            self.send(vec![error(rid, code)], false).await?;
+            if !matches!(code, BAD | CONFLICT | "NOT_ENTITLED") {
+                return Err(code);
+            }
+        }
+        Ok(())
+    }
+
+    fn latest_now_ms(&self) -> u64 {
+        self.latest_origin.elapsed().as_millis() as u64
+    }
+
+    fn latest_wait(&self) -> Duration {
+        let Some(latest) = &self.latest else {
+            return Duration::from_secs(3600);
+        };
+        let Some(deadline) = latest.deadline_ms() else {
+            return Duration::from_secs(3600);
+        };
+        let now = self.latest_now_ms();
+        Duration::from_millis(deadline.saturating_sub(now).max(1))
+    }
+
+    fn latest_is_fence(&self, plan: &Bound, key: &str, after: Option<&Value>) -> bool {
+        match after {
+            None => true,
+            Some(data) => {
+                let was = self
+                    .images
+                    .get(key)
+                    .is_some_and(|(row, _)| plan.matches(&row.data));
+                let now = plan.matches(data);
+                (was && !now) || crate::wire_conflation::body_indicates_critical(&data.to_string())
+            }
+        }
+    }
+
+    fn latest_event_is_fence(&self, plan: &Bound, key: &str, before: Option<&Row>) -> bool {
+        let after = self.images.get(key).map(|(row, _)| row);
+        match (before, after) {
+            (_, None) => true,
+            (Some(old), Some(row)) => {
+                (plan.matches(&old.data) && !plan.matches(&row.data))
+                    || crate::wire_conflation::body_indicates_critical(&row.data.to_string())
+            }
+            (None, Some(row)) => {
+                crate::wire_conflation::body_indicates_critical(&row.data.to_string())
+            }
+        }
+    }
+
+    async fn flush_latest_if_due(&mut self, plan: &Bound) -> Result<(), Fault> {
+        if self
+            .latest
+            .as_ref()
+            .is_some_and(|latest| latest.due(self.latest_now_ms()))
+        {
+            self.flush_latest(plan, false).await?;
+        }
+        Ok(())
+    }
+
+    async fn flush_latest(&mut self, plan: &Bound, force: bool) -> Result<(), Fault> {
+        if self.latest.is_none() {
+            return Ok(());
+        }
+        let rows = self.visible_rows(plan)?;
+        if !force && rows == self.visible {
+            if let Some(latest) = self.latest.as_mut() {
+                latest.mark_flushed(rows.len());
+            }
+            return Ok(());
+        }
+        if rows == self.visible && force {
+            if let Some(latest) = self.latest.as_mut() {
+                latest.mark_flushed(rows.len());
+            }
+            return Ok(());
+        }
+        let frames = self.encode_latest_diff(plan, &rows)?;
+        if let Some(latest) = self.latest.as_mut() {
+            latest.mark_flushed(rows.len());
+        }
+        self.visible = rows;
+        if !frames.is_empty() {
+            self.send(frames, false).await?;
+        }
+        Ok(())
+    }
+
+    fn encode_latest_diff(&mut self, plan: &Bound, rows: &[Value]) -> Result<Vec<Value>, Fault> {
+        let old = self.visible.clone();
+        let previous: HashMap<_, _> = old
+            .iter()
+            .enumerate()
+            .map(|(rank, row)| (row["key"].as_str().unwrap_or(""), (rank, row)))
+            .collect();
+        let keys: HashSet<_> = rows.iter().filter_map(|row| row["key"].as_str()).collect();
+        let mut removes = Vec::new();
+        for row in &old {
+            let key = row["key"].as_str().unwrap_or("");
+            if !keys.contains(key) {
+                let reason = match self.images.get(key) {
+                    None => "DELETE",
+                    Some((row, _)) if !plan.matches(&row.data) => "FILTER_EXIT",
+                    Some(_) => "WINDOW_EXIT",
+                };
+                removes.push((key.to_string(), reason.to_string(), self.offset));
+            }
+        }
+        let mut upserts = Vec::new();
+        let mut moves = Vec::new();
+        for (rank, row) in rows.iter().enumerate() {
+            let key = row["key"].as_str().unwrap_or("");
+            match previous.get(key) {
+                None => upserts.push((
+                    key.to_string(),
+                    rank,
+                    row["version"]
+                        .as_str()
+                        .and_then(|text| text.parse().ok())
+                        .or_else(|| row["version"].as_u64())
+                        .unwrap_or(self.offset),
+                    row.get("data").cloned().unwrap_or_else(|| row.clone()),
+                )),
+                Some((_, previous)) if *previous != row => upserts.push((
+                    key.to_string(),
+                    rank,
+                    row["version"]
+                        .as_str()
+                        .and_then(|text| text.parse().ok())
+                        .or_else(|| row["version"].as_u64())
+                        .unwrap_or(self.offset),
+                    row.get("data").cloned().unwrap_or_else(|| row.clone()),
+                )),
+                Some((old_rank, _)) if *old_rank != rank => moves.push((key.to_string(), rank)),
+                _ => {}
+            }
+        }
+        if removes.is_empty() && upserts.is_empty() && moves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let first = self.seq + 1;
+        let diff = crate::view_batch::WindowDiff {
+            base_offset: self.latest_emitted,
+            cut: self.offset,
+            removes,
+            upserts,
+            moves,
+        };
+        let frames = crate::view_batch::encode_window_group(
+            &crate::view_batch::EncodeRequest {
+                sid: &self.sid,
+                epoch: self.epoch,
+                revision: self.revision,
+                topic: &self.topic,
+                generation: &self.generation,
+                first_dseq: first,
+                frame_limit: DEFAULT_LIMITS.max_frame_bytes,
+            },
+            &diff,
+            rows.len(),
+        )
+        .map_err(|_| "QUERY_BUDGET_EXCEEDED")?;
+        self.seq = first + frames.len() as u64 - 1;
+        self.latest_emitted = self.offset;
+        Ok(frames)
     }
 
     fn append_snapshot(&mut self, frames: &mut Vec<Value>) {
@@ -837,12 +1327,29 @@ impl Stream {
         } else {
             self.window
         };
-        self.advance(plan, false).await?;
+        if self.fairness {
+            let target = self.engine.read().await.committed_offset();
+            let mut spins = 0;
+            while self.offset < target && spins < 10_000 {
+                let before = self.offset;
+                self.advance(plan, false).await?;
+                if self.offset == before {
+                    break;
+                }
+                spins += 1;
+            }
+        } else {
+            self.advance(plan, false).await?;
+        }
         let old = self.revision;
         self.revision = old.checked_add(1).ok_or(BUDGET)?;
         self.source = next;
         self.window = window;
         *plan = bound;
+        if let Some(latest) = self.latest.as_mut() {
+            latest.mark_flushed(0);
+        }
+        self.latest_emitted = self.offset;
         let rows = self.visible_rows(plan)?;
         let mut frames = vec![
             json!({"op":"ACK","rid":req["rid"],"sid":self.sid,"epoch":self.epoch,"revision":self.revision,"cut":self.cut()}),
@@ -952,7 +1459,18 @@ impl Stream {
             }
             // Each negotiated stream owns its image map. Move out the prior
             // row on update and project a before image only when requested.
-            let before = self.install(key.clone(), entry.offset, after)?;
+            let latest_cut = self.latest.is_some()
+                && !feed
+                && self.join.is_none()
+                && self.buckets.is_none()
+                && self.groups.is_none();
+            if latest_cut
+                && self.latest_is_fence(plan, &key, after.as_ref())
+                && self.latest.as_ref().is_some_and(|latest| latest.dirty())
+            {
+                self.flush_latest(plan, true).await?;
+            }
+            let before = self.install(key.clone(), entry.offset, after.clone())?;
             if before
                 .as_ref()
                 .is_some_and(|r| r.version != entry.prev_version)
@@ -960,6 +1478,25 @@ impl Stream {
                 return Err(GAP);
             }
             self.offset = entry.offset;
+            if latest_cut {
+                if !final_row {
+                    continue;
+                }
+                let fence = self.latest_event_is_fence(plan, &key, before.as_ref());
+                let now = self.latest_now_ms();
+                if let Some(latest) = self.latest.as_mut() {
+                    if fence {
+                        latest.observe_fence();
+                    } else {
+                        latest.observe_quote(now);
+                    }
+                }
+                if fence {
+                    self.flush_latest(plan, true).await?;
+                }
+                tokio::task::yield_now().await;
+                continue;
+            }
             if let Some(join) = &mut self.join {
                 join.left(&key, before.as_ref(), plan, &self.images)?;
                 if !final_row {
@@ -1127,5 +1664,66 @@ pub(super) fn image(entry: &RetainedEntry) -> Result<Option<Value>, Fault> {
             serde_json::to_value(row).map(Some).map_err(|_| GAP)
         }
         _ => Err(GAP),
+    }
+}
+
+fn shadow_context(
+    state: &crate::server::AppState,
+    cred: Option<&volts_policy::Credential>,
+    topic: &str,
+    engine: &SharedEngine,
+    _fields: Option<&crate::read_fields::Allowed>,
+) -> Option<ShadowAttach> {
+    let desk = &state.desk_performance;
+    if !(desk.dx_share_plans && desk.dx_commit_wake && desk.dx_plan_shadow) {
+        return None;
+    }
+    let canonical = state.topics.canonical_topic(Some(topic)).to_string();
+    let access = access_identity(state, cred, &canonical);
+    let incarnation = format!("{:p}", Arc::as_ptr(engine));
+    Some(ShadowAttach {
+        registry: state.plan_registry.clone(),
+        enabled: true,
+        canonical_topic: canonical,
+        access,
+        incarnation,
+        waiter: state.plan_registry.next_waiter_id(),
+        token: Arc::new(std::sync::Mutex::new(None)),
+    })
+}
+
+fn access_identity(
+    state: &crate::server::AppState,
+    cred: Option<&volts_policy::Credential>,
+    canonical_topic: &str,
+) -> crate::plan_identity::AccessIdentity {
+    let revision = state.auth.revision();
+    if !state.auth.required() {
+        return crate::plan_identity::AccessIdentity::unrestricted(revision);
+    }
+    let Ok(tenant) = state.auth.tenant_for(cred) else {
+        let principal = cred
+            .map(|c| c.principal.clone())
+            .unwrap_or_else(|| "anonymous".into());
+        return crate::plan_identity::AccessIdentity::isolate(principal, revision);
+    };
+    if state
+        .auth
+        .authorize(cred, volts_policy::Action::Subscribe, canonical_topic)
+        .is_err()
+    {
+        let principal = cred
+            .map(|c| c.principal.clone())
+            .unwrap_or_else(|| "anonymous".into());
+        return crate::plan_identity::AccessIdentity::isolate(principal, revision);
+    }
+    match state.read_fields.descriptor_for(cred, canonical_topic) {
+        Some(descriptor) => crate::plan_identity::AccessIdentity::canonical(
+            tenant,
+            revision,
+            Some(descriptor.fields),
+            descriptor.predicate,
+        ),
+        None => crate::plan_identity::AccessIdentity::canonical(tenant, revision, None, None),
     }
 }

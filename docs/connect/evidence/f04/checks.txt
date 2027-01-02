@@ -1,0 +1,4 @@
+cargo test --manifest-path connect/Cargo.toml -p connect-volts-io --locked
+F04-C01 interrupt every snapshot boundary, including a zero-row snapshot
+F04-C02 FILTER_EXIT keeps the global row; expired cursor, generation change, short history and NOW resume are rejected
+live_snapshot_cut_and_live_upsert reads a journaled broker snapshot and a later UPSERT
