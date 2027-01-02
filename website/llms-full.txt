@@ -3034,7 +3034,7 @@ Public items extracted from source. Each entry lists owner, signature, parameter
 
 Maintainer generation commands are in [About this guide](https://volts.ethantaubman.com/#about) and `docs/website.md`.
 
-**561** public items documented. Evidence: **0** live, **86** compiled, **215** parsed, **4** symbol-only, **256** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
+**565** public items documented. Evidence: **0** live, **86** compiled, **215** parsed, **4** symbol-only, **260** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
 
 The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See `website/data/wire-registry.json`.
 
@@ -3046,10 +3046,10 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | --- | --- | --- | --- | --- | --- |
 | [Rust SDK](https://volts.ethantaubman.com/#examples/rust-readings) | 43 | 43 | 0 | 0 | 0 |
 | [TypeScript SDK](https://volts.ethantaubman.com/#typescript) | 184 | 11 | 0 | 173 | 0 |
-| [Python SDK](https://volts.ethantaubman.com/#examples/python-readings) | 34 | 6 | 0 | 28 | 0 |
+| [Python SDK](https://volts.ethantaubman.com/#examples/python-readings) | 35 | 6 | 0 | 29 | 0 |
 | [C SDK](https://volts.ethantaubman.com/#examples/c-readings) | 9 | 3 | 0 | 6 | 0 |
 | [C++ SDK](https://volts.ethantaubman.com/#examples/cpp-readings) | 11 | 0 | 0 | 11 | 0 |
-| [Java SDK](https://volts.ethantaubman.com/#examples/java-readings) | 10 | 5 | 0 | 5 | 0 |
+| [Java SDK](https://volts.ethantaubman.com/#examples/java-readings) | 13 | 5 | 0 | 8 | 0 |
 | [C# SDK](https://volts.ethantaubman.com/#examples/csharp-readings) | 7 | 0 | 0 | 3 | 4 |
 | [Go SDK](https://volts.ethantaubman.com/#sdks/sdks-negotiated-clients) | 15 | 4 | 0 | 11 | 0 |
 | [Embed API](https://volts.ethantaubman.com/#api/api-sdk-method) | 14 | 0 | 0 | 14 | 0 |
@@ -3060,7 +3060,7 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | [Binary frames](https://volts.ethantaubman.com/#binary) | 5 | 0 | 0 | 5 | 0 |
 | [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 46 | 0 | 46 | 0 | 0 |
 | [Error codes](https://volts.ethantaubman.com/#errors) | 24 | 0 | 24 | 0 | 0 |
-| Total | 561 | 86 | 215 | 256 | 4 |
+| Total | 565 | 86 | 215 | 260 | 4 |
 
 ## Broker CLI flags[#](https://volts.ethantaubman.com/#api/api-cli-flag)
 
@@ -13587,6 +13587,24 @@ Example
 session.topic("sensors")
 ```
 
+`VoltsSession.send_frame`
+
+**Signature.** `VoltsSession.send_frame(self, frame: Frame)`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `VoltsSession.send_frame` | VoltsSession.send_frame(self, frame: Frame) |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[Python reading program: examples/python/readings.py](https://volts.ethantaubman.com/#examples/python-readings)
+
 `VoltsSession.receive`
 
 **Signature.** `VoltsSession.receive(self)`
@@ -13886,6 +13904,60 @@ volts_session_publish(session, "update", "sensors", "S-1048", "{\"status\":\"ONL
 | Parameter | Name | Notes |
 | --- | --- | --- |
 | name | `VoltsSession.connectDx` | VoltsSession.connectDx |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[Java reading program: examples/java/FirstReading.java](https://volts.ethantaubman.com/#examples/java-readings)
+
+`VoltsSession.connectStreams`
+
+**Signature.** `VoltsSession.connectStreams`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `VoltsSession.connectStreams` | VoltsSession.connectStreams |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[Java reading program: examples/java/FirstReading.java](https://volts.ethantaubman.com/#examples/java-readings)
+
+`VoltsSession.sendFrame`
+
+**Signature.** `VoltsSession.sendFrame`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `VoltsSession.sendFrame` | VoltsSession.sendFrame |
+
+**Returns.** See the language client. Failures surface as that client's error type.
+
+**Errors.** BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
+
+**Evidence.** linked
+
+[Java reading program: examples/java/FirstReading.java](https://volts.ethantaubman.com/#examples/java-readings)
+
+`VoltsSession.receiveFrame`
+
+**Signature.** `VoltsSession.receiveFrame`
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| name | `VoltsSession.receiveFrame` | VoltsSession.receiveFrame |
 
 **Returns.** See the language client. Failures surface as that client's error type.
 

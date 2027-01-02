@@ -22,3 +22,23 @@ cargo test --manifest-path connect/Cargo.toml -p connect-runtime --locked
 ## Rollback
 
 Stop admission and drain to the last proven prefix. Keep unresolved intents. Fence the old epoch before any restart.
+
+## Scheduling and recovery
+
+See the [Q04 case map, local Docker gate and regression evidence](q04.md).
+The supervisor gives the next ready lane with the least byte service a turn.
+An idle or refusing lane earns no catch-up credit. A step polls outstanding
+callbacks even when there is no new work. Sink callbacks must be nonblocking.
+
+Use contiguous lane-local ordinals starting at the checkpoint prefix plus one.
+Keep provider offsets in the source mapping. A rejected batch blocks its lane.
+Record and payload budgets include submitted records and confirmed successors
+behind a gap. The queue counters report only waiting records. A successful
+drain requires no unsettled work and no blocked lanes.
+
+A handoff with outstanding submissions requires a fresh runtime after durable
+reconciliation. A bare callback ordinal cannot identify a previous owner.
+On reopen or lease advance, check mark_sent before dispatch. The store fences
+later sends across the lane until earlier recovered intents settle, because
+the current schema does not persist a separate ordering key. Verify remote
+effects by original identity before retrying an uncertain operation.

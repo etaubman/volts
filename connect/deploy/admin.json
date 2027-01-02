@@ -1,0 +1,7 @@
+{
+  "bind": "127.0.0.1:9070",
+  "checkpoint_root": "/state",
+  "mutations_enabled": false,
+  "routes": {},
+  "principals": {}
+}
