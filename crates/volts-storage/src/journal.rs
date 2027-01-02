@@ -1165,6 +1165,9 @@ impl JournalWriter {
     /// Delete sealed segments whose entries all have offsets `<= floor`, oldest first.
     /// The active segment is never deleted. Returns how many were removed.
     pub fn compact_through(&mut self, floor: u64) -> Result<usize, JournalError> {
+        if let Some(why) = &self.poisoned {
+            return Err(JournalError::Other(format!("journal poisoned: {why}")));
+        }
         let segments = segment_heads(&self.dir)?;
         let deletable = segments
             .windows(2)
@@ -1172,9 +1175,13 @@ impl JournalWriter {
         if deletable && !self.retired.is_empty() {
             // Retired segments are still open for their owed fsync; Windows refuses to
             // delete an open file, so settle and close them first.
-            for old in self.retired.drain(..) {
-                old.sync_all()?;
+            // Draining before the barrier would drop all remaining handles
+            // on the first error and let a later sync skip those segments.
+            if let Err(error) = self.retired.iter().try_for_each(Self::fsync_file) {
+                self.record_inline_sync_failure(&error, self.appended_through());
+                return Err(error.into());
             }
+            self.retired.clear();
         }
         Ok(remove_sealed_prefix(&segments, &self.segment_path, floor))
     }
@@ -3054,6 +3061,34 @@ mod wal_sync_safety {
         job.run().unwrap();
         wal.complete_sync(job.through, Ok(()));
         assert_eq!(wal.sync_stats().synced_through, 40);
+    }
+
+    #[test]
+    fn failed_compaction_barrier_cannot_discard_unsynced_retired_files() {
+        use crate::faults::{arm, consumed, Action};
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 1);
+        wal.configure_group_commit(1 << 20);
+        wal.append_entry(&entry(1)).unwrap();
+        wal.sync().unwrap();
+        for offset in 2..=5 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        let before = sorted_segments(dir.path()).unwrap();
+        let owed = wal.test_retired_segment_count();
+        assert!(owed >= 4);
+        arm("wal.sync", Action::Io);
+        assert!(wal.compact_through(2).is_err());
+        consumed();
+        assert_eq!(wal.test_retired_segment_count(), owed);
+        assert_eq!(sorted_segments(dir.path()).unwrap(), before);
+        assert_eq!(wal.sync_stats().synced_through, 1);
+        assert!(wal.sync_stats().fenced.is_some());
+        assert!(wal.sync().is_err());
+        assert!(wal.append_entry(&entry(6)).is_err());
+        assert!(wal.take_idle_sync(Duration::ZERO).is_err());
+        assert!(wal.compact_through(2).is_err());
+        assert_eq!(sorted_segments(dir.path()).unwrap(), before);
     }
 
     #[test]
