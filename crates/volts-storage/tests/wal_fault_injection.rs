@@ -634,3 +634,73 @@ fn a_rejected_record_sharing_the_cut_offset_stays_behind_the_checkpoint() {
         (off, digest)
     );
 }
+
+/// Q02-11. The uninstalled newer image contains one more row than the
+/// recoverable log. Its intact footer must never make it authoritative.
+#[test]
+#[ignore = "nightly strict receipt crash matrix"]
+#[serial]
+fn q02_11_failed_replacement_and_torn_suffix_keep_the_older_cut() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let mut p = small_segments(root);
+    write(&mut p, 5, 100);
+    assert_eq!(p.checkpoint(2).unwrap(), 5);
+    let older = root.join("checkpoint-5.snap");
+    let original = std::fs::read(&older).unwrap();
+    write(&mut p, 6, 100);
+    // Force rotation before the last three records so that the damage
+    // below is strictly after the installed cut.
+    while header_first_offset(&newest_segment(root)) <= 5 {
+        assert!(write(&mut p, 1, 100) < 30);
+    }
+    p.set_wal_segment_bytes(1 << 20);
+    let suffix = newest_segment(root);
+    let start = std::fs::metadata(&suffix).unwrap().len();
+    let valid = write(&mut p, 2, 100);
+    let last = std::fs::metadata(&suffix).unwrap().len();
+    let lost = write(&mut p, 1, 100);
+    assert_eq!(newest_segment(root), suffix);
+    {
+        let _guard = DisarmFailpointOnDrop;
+        arm_failpoint(FailPoint::BeforeCheckpointRename.name());
+        assert!(p.checkpoint(2).is_err());
+    }
+    drop(p);
+    assert_eq!(std::fs::read(&older).unwrap(), original);
+    assert!(!root.join(format!("checkpoint-{lost}.snap")).exists());
+    let tmp = root.join(format!(".checkpoint-{lost}.tmp"));
+    assert!(volts_storage::checkpoint::load_checkpoint(&tmp).is_ok());
+    assert!(std::fs::metadata(&suffix).unwrap().len() > last + 6);
+    OpenOptions::new()
+        .write(true)
+        .open(&suffix)
+        .unwrap()
+        .set_len(last + 6)
+        .unwrap();
+
+    let damaged = copy_dir(root);
+    let bad = newest_segment(damaged.path());
+    let mut bytes = std::fs::read(&bad).unwrap();
+    bytes[start as usize + 8] ^= 1;
+    std::fs::write(&bad, &bytes).unwrap();
+    if let Ok(part) = DurablePartition::open(damaged.path(), gen()) {
+        assert_eq!(part.recovery_status, "quarantined_interior");
+        assert!(part.store.committed_offset() < valid);
+    }
+    assert_eq!(std::fs::read(bad).unwrap(), bytes);
+
+    let p = DurablePartition::open(root, gen()).unwrap();
+    assert_eq!(p.latest_checkpoint().unwrap().offset, 5);
+    assert_eq!(p.store.committed_offset(), valid);
+    assert!(!tmp.exists());
+    for i in 1..=valid {
+        assert_eq!(
+            p.store.row(&format!("k{i}")).unwrap().filled,
+            Some(i as i64)
+        );
+    }
+    assert!(p.store.row(&format!("k{lost}")).is_none());
+    drop(p);
+    assert_appends_survive(root, valid);
+}

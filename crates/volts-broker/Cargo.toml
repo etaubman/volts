@@ -27,7 +27,13 @@ required-features = ["native-codecs"]
 name = "native_codecs"
 required-features = ["native-codecs"]
 
+[[test]]
+name = "strict_crash_matrix"
+required-features = ["strict-crash-tests"]
+
 [features]
+# Process-test rendezvous only. Never enable in a distributed binary.
+strict-crash-tests = ["volts-storage/strict-crash-tests"]
 route-counters = ["volts-storage/route-counters"]
 # Compile the standalone broker adapter. Runtime configuration still defaults off.
 native-codecs = ["dep:volts-codec"]
@@ -35,6 +41,8 @@ native-codecs = ["dep:volts-codec"]
 i5-preencode-ungated = []
 # Experiment control: turn off wide-row pre-encoding entirely (merge path only).
 i5-preencode-off = []
+# Release qualification driver only (Q22-05).
+benchmark-idle-tests = []
 
 [dependencies]
 volts-schema = { path = "../volts-schema" }

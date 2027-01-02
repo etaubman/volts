@@ -245,6 +245,9 @@ def run(args):
             for side in (order[::-1] if (i + j) % 2 else order):
                 trials.append((i + 1, name, side))
     manifest = dict(hashes=hashes, flags=flags, seconds=args.seconds, trials=trials)
+    idle = getattr(args, "idle_query", False)
+    if idle:
+        manifest["candidateFlags"] = {"VOLTS_BENCH_IDLE_QUERY": "1"}
     manifest["caseFlags"] = {name: case_flags(name) for name in args.cases}
     (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2))
     results = []
@@ -268,8 +271,12 @@ def run(args):
             with (folder / "log").open("wb") as log:
                 proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT,
                                       env={**env, **flags, **case_flags(name),
+                                           **(manifest["candidateFlags"] if idle and side == "candidate" else {}),
                                            "VOLTS_BENCH_METRICS_DIR": str(folder)})
             require(proc.returncode == 0, f"exit {proc.returncode}")
+            if idle and side == "candidate":
+                require((folder / "log").read_text().splitlines().count("[Q22] idle session verified") == 1,
+                        "missing negotiated idle session")
             if args.batch_rx:
                 check_reader(name, (folder / "log").read_text())
             if args.precise and name.startswith("p"):
@@ -303,6 +310,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("base", "candidate", "client", "out"):
         parser.add_argument("--" + flag, type=Path, required=True)
+    parser.add_argument("--idle-query", action="store_true",
+                        help="Q22 candidate holds one negotiated, inactive query session")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--specialized-wal", action="store_true")

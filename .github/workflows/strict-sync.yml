@@ -1,0 +1,36 @@
+name: Strict receipt sync faults
+on:
+  schedule:
+    - cron: '12 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency: strict-receipt-sync-faults
+
+jobs:
+  sync:
+    if: github.repository == 'etaubman/volts' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - name: Q02-09 and Q02-10
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > sync.log
+          rustc -Vv >> sync.log
+          uname -a >> sync.log
+          cargo test --locked -p volts-broker --lib strict_sync::q02_ -- --ignored --nocapture --test-threads=1 2>&1 | tee -a sync.log
+          grep -q '2 passed' sync.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-sync
+          path: sync.log
+          if-no-files-found: error

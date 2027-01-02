@@ -421,10 +421,8 @@ impl JournalWriter {
         remove_stale_segment_parts(&dir);
         // Reopen the newest segment: appending to an older one after rotation would
         // interleave offsets across segments and break ordered replay.
-        let segment_id = sorted_segments(&dir)?
-            .last()
-            .and_then(|p| segment_id_of(p))
-            .unwrap_or(0);
+        let existing = sorted_segments(&dir)?;
+        let segment_id = existing.last().and_then(|p| segment_id_of(p)).unwrap_or(0);
         let segment_path = dir.join(format!("segment-{segment_id:08}.log"));
         let mut file = OpenOptions::new()
             .create(true)
@@ -473,6 +471,24 @@ impl JournalWriter {
         } else {
             next_offset = scan_segment_last_offset(&mut file, &segment_path)? + 1;
         }
+        // Replay sees the OS page cache after process loss. With no
+        // persisted sync frontier, even sealed segments can still belong
+        // to a background job that never ran. Establish the watermark
+        // before accepting strict retries, one file handle at a time.
+        for path in existing {
+            if path != segment_path && segment_id_of(&path).is_some() {
+                let sealed = OpenOptions::new().write(true).open(path)?;
+                #[cfg(test)]
+                crate::faults::hit("recovery.sealed")?;
+                sealed.sync_all()?;
+            }
+        }
+        if len != 0 {
+            Self::fsync_file(&file)?;
+        }
+        // A prior open or rollover may have failed after creating the
+        // name. Retry the directory barrier even for an existing segment.
+        crate::checkpoint::sync_dir(&dir)?;
         let segment_bytes = file.metadata()?.len();
         Ok(Self {
             dir,
@@ -703,6 +719,10 @@ impl JournalWriter {
         self.buffer.extend_from_slice(&crc.to_le_bytes());
         let frame_len = (self.buffer.len() - start) as u64;
         self.buffered_offset = offset;
+        #[cfg(feature = "strict-crash-tests")]
+        if offset == 1 {
+            crate::failpoint::crash_boundary(&self.dir, "buffered");
+        }
         #[cfg(feature = "route-counters")]
         crate::routes::DEFERRED_WAL
             .record(self.deferred && self.buffer.len() < DEFERRED_WRITE_BYTES);
@@ -1112,7 +1132,11 @@ impl JournalWriter {
         }
         self.segment_id += 1;
         self.segment_path = self.dir.join(format!("segment-{:08}.log", self.segment_id));
-        let next = self.open_rotated_segment()?;
+        // Once the name advances, even a partial header or a failed
+        // directory barrier requires recovery before another append.
+        let next = self
+            .open_rotated_segment()
+            .inspect_err(|e| self.fence(e.to_string()))?;
         // Rotation only changes the destination of future appends. In
         // background mode the next sync still owes the old segment's bytes.
         let old = std::mem::replace(&mut self.file, next);
@@ -1139,7 +1163,10 @@ impl JournalWriter {
             header_crc: 0,
         };
         let header = hdr.encode();
-        self.file.write_all(&header)?;
+        self.file
+            .write_all(&header)
+            .and_then(|()| crate::checkpoint::sync_dir(&self.dir))
+            .inspect_err(|e| self.fence(e.to_string()))?;
         self.segment_bytes = header.len() as u64;
         self.records_in_segment = 0;
         self.sparse_index.clear();
@@ -1155,6 +1182,9 @@ impl JournalWriter {
     /// Delete sealed segments whose entries all have offsets `<= floor`, oldest first.
     /// The active segment is never deleted. Returns how many were removed.
     pub fn compact_through(&mut self, floor: u64) -> Result<usize, JournalError> {
+        if let Some(why) = &self.poisoned {
+            return Err(JournalError::Other(format!("journal poisoned: {why}")));
+        }
         let segments = segment_heads(&self.dir)?;
         let deletable = segments
             .windows(2)
@@ -1162,9 +1192,13 @@ impl JournalWriter {
         if deletable && !self.retired.is_empty() {
             // Retired segments are still open for their owed fsync; Windows refuses to
             // delete an open file, so settle and close them first.
-            for old in self.retired.drain(..) {
-                old.sync_all()?;
+            // Draining before the barrier would drop all remaining handles
+            // on the first error and let a later sync skip those segments.
+            if let Err(error) = self.retired.iter().try_for_each(Self::fsync_file) {
+                self.record_inline_sync_failure(&error, self.appended_through());
+                return Err(error.into());
             }
+            self.retired.clear();
         }
         Ok(remove_sealed_prefix(&segments, &self.segment_path, floor))
     }
@@ -1587,11 +1621,13 @@ fn remove_stale_segment_parts(dir: &Path) {
 }
 
 pub(crate) fn sorted_segments(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
-    let mut paths: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "log"))
-        .collect();
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|x| x == "log") {
+            paths.push(path);
+        }
+    }
     paths.sort();
     Ok(paths)
 }
@@ -2977,6 +3013,92 @@ mod wal_sync_safety {
     }
 
     #[test]
+    fn recovery_must_sync_unconfirmed_bytes_before_reporting_durable() {
+        use crate::faults::{arm, consumed, Action};
+        for rotate in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let mut wal = open_bg(dir.path(), 4096);
+            wal.configure_group_commit(1 << 20);
+            if rotate {
+                wal.set_max_segment_bytes(1);
+            }
+            wal.append_entry(&entry(1)).unwrap();
+            assert_eq!(wal.sync_stats().synced_through, 0);
+            drop(wal);
+            // A different process can read the page cache. A successful
+            // scan alone cannot promote that data to a durable receipt.
+            arm(
+                if rotate {
+                    "recovery.sealed"
+                } else {
+                    "wal.sync"
+                },
+                Action::Io,
+            );
+            assert!(JournalWriter::open_or_create(dir.path(), [9; 16], 0, 1).is_err());
+            consumed();
+            let mut reopened = JournalWriter::open_or_create(dir.path(), [9; 16], 0, 1).unwrap();
+            assert_eq!(reopened.sync_stats().synced_through, 1);
+            reopened.append_entry(&entry(2)).unwrap();
+            reopened.sync().unwrap();
+            let mut seen = Vec::new();
+            scan_entries_after(dir.path(), 0, 2, |row| {
+                seen.push(row.offset);
+                true
+            })
+            .unwrap();
+            assert_eq!(seen, vec![1, 2]);
+        }
+    }
+
+    #[test]
+    fn wal_open_rechecks_directory_after_failed_barrier() {
+        use crate::faults::{arm, consumed, Action};
+        let dir = TempDir::new().unwrap();
+        for action in [Action::Full, Action::Io] {
+            arm("directory", action);
+            assert!(JournalWriter::open_or_create(dir.path(), [9; 16], 0, 0).is_err());
+            consumed();
+        }
+        let mut wal = open_bg(dir.path(), 4096);
+        wal.append_entry(&entry(1)).unwrap();
+        wal.sync().unwrap();
+        assert_eq!(wal.sync_stats().synced_through, 1);
+    }
+
+    #[test]
+    fn rollover_directory_error_fences_before_next_append() {
+        use crate::faults::{arm, consumed, Action};
+        for background in [true, false] {
+            let dir = TempDir::new().unwrap();
+            let mut wal = open_bg(dir.path(), 4096);
+            wal.set_background_sync(background);
+            wal.append_entry(&entry(1)).unwrap();
+            wal.sync().unwrap();
+            wal.set_max_segment_bytes(1);
+            arm("directory", Action::Io);
+            assert!(wal.append_entry(&entry(2)).is_err());
+            consumed();
+            let stats = wal.sync_stats();
+            assert!(stats.fenced.is_some());
+            assert_eq!(stats.synced_through, if background { 1 } else { 2 });
+            assert!(wal.append_entry(&entry(3)).is_err());
+            assert!(wal.sync().is_err());
+            drop(wal);
+            let mut reopened = JournalWriter::open_or_create(dir.path(), [9; 16], 0, 2).unwrap();
+            reopened.append_entry(&entry(3)).unwrap();
+            reopened.sync().unwrap();
+            let mut seen = Vec::new();
+            scan_entries_after(dir.path(), 0, 3, |row| {
+                seen.push(row.offset);
+                true
+            })
+            .unwrap();
+            assert_eq!(seen, vec![1, 2, 3]);
+        }
+    }
+
+    #[test]
     fn failed_idle_sync_claim_retains_retired_segments_for_retry() {
         let dir = TempDir::new().unwrap();
         let mut wal = open_bg(dir.path(), 256);
@@ -2997,6 +3119,34 @@ mod wal_sync_safety {
         job.run().unwrap();
         wal.complete_sync(job.through, Ok(()));
         assert_eq!(wal.sync_stats().synced_through, 40);
+    }
+
+    #[test]
+    fn failed_compaction_barrier_cannot_discard_unsynced_retired_files() {
+        use crate::faults::{arm, consumed, Action};
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 1);
+        wal.configure_group_commit(1 << 20);
+        wal.append_entry(&entry(1)).unwrap();
+        wal.sync().unwrap();
+        for offset in 2..=5 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        let before = sorted_segments(dir.path()).unwrap();
+        let owed = wal.test_retired_segment_count();
+        assert!(owed >= 4);
+        arm("wal.sync", Action::Io);
+        assert!(wal.compact_through(2).is_err());
+        consumed();
+        assert_eq!(wal.test_retired_segment_count(), owed);
+        assert_eq!(sorted_segments(dir.path()).unwrap(), before);
+        assert_eq!(wal.sync_stats().synced_through, 1);
+        assert!(wal.sync_stats().fenced.is_some());
+        assert!(wal.sync().is_err());
+        assert!(wal.append_entry(&entry(6)).is_err());
+        assert!(wal.take_idle_sync(Duration::ZERO).is_err());
+        assert!(wal.compact_through(2).is_err());
+        assert_eq!(sorted_segments(dir.path()).unwrap(), before);
     }
 
     #[test]

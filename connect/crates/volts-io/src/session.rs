@@ -41,7 +41,18 @@ impl StrictSession {
     }
 
     pub async fn publish_durable(&mut self, identity: &WriteIdentity) -> Result<u64, WriterError> {
-        let frame = retry_frame(identity, "pub-1");
+        self.send_durable(retry_frame(identity, "pub-1")).await
+    }
+
+    pub async fn delete_durable(&mut self, identity: &WriteIdentity) -> Result<u64, WriterError> {
+        let mut frame = retry_frame(identity, "pub-1");
+        let obj = frame.as_object_mut().expect("publish object");
+        obj.remove("data");
+        obj.insert("delete".into(), Value::Bool(true));
+        self.send_durable(frame).await
+    }
+
+    async fn send_durable(&mut self, frame: Value) -> Result<u64, WriterError> {
         self.ws
             .send(Message::Text(frame.to_string()))
             .await

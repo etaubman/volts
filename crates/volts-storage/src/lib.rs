@@ -29,6 +29,8 @@ pub mod native;
 pub mod observability;
 pub mod partition;
 pub mod producer;
+#[cfg(test)]
+mod qualification;
 pub mod queue;
 pub mod recovery;
 pub mod replay;

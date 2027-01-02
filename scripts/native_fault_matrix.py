@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 
 from native_recovery import (
-    LAYOUT, MANIFEST, OPEN, PROTO, PRODUCER_BASE, ROOT, broker, check, frontier,
+    BROKER, INSPECTOR, LAYOUT, MANIFEST, OPEN, PROTO, PRODUCER_BASE, ROOT, broker, check, frontier,
     inventory, peer, publish, replay,
 )
 
@@ -92,10 +92,10 @@ def run(bins, out, primary):
     layout = out / "layout.json"
     layout.write_text(json.dumps(descriptor))
     fingerprint = json.loads(subprocess.check_output(
-        [bins / "volts-layout", MANIFEST, layout]))["fingerprint"]
+        [bins / INSPECTOR, MANIFEST, layout]))["fingerprint"]
     profile = Profile(primary, layout, fingerprint, PROTO if primary == "protobuf" else OPEN)
     with tempfile.TemporaryDirectory(dir=out) as temp, (out / "results.jsonl").open("x") as results:
-        binary = shutil.copy2(bins / "volts-broker", Path(temp) / "volts-broker")
+        binary = shutil.copy2(bins / BROKER, Path(temp) / BROKER)
         digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         cases = prepare(binary, out, profile)
         for name, source, prior, body in cases:

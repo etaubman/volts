@@ -6,9 +6,6 @@ license.workspace = true
 description = "R2 durable journal, checkpoints, recovery, replay, and queues"
 publish = false
 
-[features]
-route-counters = []
-
 [lib]
 path = "src/lib.rs"
 
@@ -19,6 +16,10 @@ path = "src/bin/volts_durable_cli.rs"
 [[example]]
 name = "lease_walkthrough"
 path = "examples/lease_walkthrough.rs"
+
+[features]
+route-counters = []
+strict-crash-tests = []
 
 [dependencies]
 volts-types = { path = "../volts-types" }
