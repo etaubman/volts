@@ -153,6 +153,9 @@ class Screen:
         self.last_paint = 0
         self.latest = {}
         self.peak = 0
+        self.audit = getattr(run.args, "audit", None)
+        if self.audit:
+            self.audit = self.audit(index)
         self.trace = None
         if hasattr(run.args, "measure"):
             from desk_measure import Reader
@@ -179,6 +182,8 @@ class Screen:
             )
             self.events["denied"] += 1
             self.ws = ws
+            if self.audit:
+                self.audit.address = ws.local_address
             await self.open_views(ws)
             # All sockets reach their verified cuts before the producer starts.
         await self.run.launch.wait()
@@ -193,6 +198,8 @@ class Screen:
             self.live = False
             self.events["stale"] += 1
             t = clock()
+            if self.audit:
+                self.audit.record(t, None)
             await self.ws.close()
             if self.trace:
                 self.trace.resume = clock()
@@ -290,6 +297,8 @@ class Screen:
                 "dropped, duplicate or reordered execution",
             )
             self.seen += 1
+            if self.audit:
+                self.audit.fill(data)
             self.cut = {**self.cut, "offset": msg["offset"]}
             if self.seen % 8 == 1:
                 self.latency.append(clock() - int(data["sent"]))
@@ -341,6 +350,8 @@ class Screen:
             if value[0] and self.latest.get(ticker) != value:
                 self.display.append(now - value[1])
         self.latest = self.rows
+        if self.audit:
+            self.audit.record(now, self)
         self.last_paint = now
 
     async def drive(self, ws):
@@ -377,6 +388,9 @@ class Workload:
         ]
         self.stats = Counter()
         self.times = {"fills": [], "quotes": []}
+        self.quote_times = []
+        self.completed = {}
+        self.sent = {}
         self.quote_acks = []
         self.totals = {"fills": [0] * BOOKS, "quotes": [0] * BOOKS}
         self.peak_rss = 0
@@ -509,6 +523,8 @@ class Workload:
                     data["state"] = ("FILLED", "WORKING", "CANCELLED")[seq % 3]
                 if not seed:
                     sent_at[n] = clock()
+                    if lane == "quotes" and getattr(self.args, "audit", None):
+                        self.quote_times.append(sent_at[n])
                 self.stats["txBytes"] += await send(
                     ws,
                     {
@@ -523,12 +539,15 @@ class Workload:
                     self.stats[lane + "Sent"] += 1
                     total[desk] = seq
             if not seed:
+                self.sent[lane] = clock()
                 elapsed = max(clock() - self.start, self.args.seconds * 10**9)
                 if hasattr(self.args, "measure"):
                     self.stats[lane + "ElapsedNs"] = elapsed
                     self.stats[lane + "Ingress"] = count * 10**9 / elapsed
                 else:
                     self.stats[lane + "Ingress"] = round(count / (elapsed / 1e9))
+        if not seed:
+            self.completed[lane] = clock()
 
     def current(self, a):
         if not a.live or a.pending or a.seen != self.totals["fills"][a.desk]:
@@ -554,6 +573,9 @@ class Workload:
                 group.create_task(app.connect_and_run())
             async with asyncio.timeout(90):
                 await asyncio.gather(*(app.first.wait() for app in self.apps))
+            for app in self.apps:
+                if app.audit:
+                    app.audit.record(clock(), app)
             pipe.send("ready")
             self.start = await asyncio.to_thread(pipe.recv)
             self.end = self.start + self.args.seconds * 10**9
@@ -576,6 +598,7 @@ class Workload:
                         await asyncio.sleep(0.05)
                 for a in self.apps:
                     a.paint()
+                self.drained = clock()
                 self.matched = len(self.apps)
                 raise Done()
 
@@ -780,6 +803,9 @@ def reader_main(args, binary, url, credentials, shard, pipe):
         )
         for name in ("display", "latency", "repair"):
             answer[name] = [v for a in load.apps for v in getattr(a, name)]
+        if getattr(args, "audit", None):
+            answer["drained"] = getattr(load, "drained", None)
+            answer["users"] = [a.audit.finish(a) for a in load.apps]
         if hasattr(args, "measure"):
             answer["readers"] = [
                 a.trace.record(a.impaired, a.rejoin) for a in load.apps
