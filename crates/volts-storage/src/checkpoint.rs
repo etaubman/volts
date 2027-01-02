@@ -464,6 +464,8 @@ pub fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), JournalErro
 /// Flush a directory after a rename on Unix. Other targets skip this step
 /// and rely on the filesystem's rename semantics.
 pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    crate::faults::hit("directory")?;
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
