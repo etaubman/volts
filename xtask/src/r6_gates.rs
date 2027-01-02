@@ -139,18 +139,29 @@ pub fn verify_r6_tail() -> Result<()> {
         bail!("R6_TAIL FAIL: indexed p99.99 regressed vs naive");
     }
 
+    // A name filter alone builds every broker test binary. Target the same
+    // integration binary as R6_E2E and reject a successful zero-test run.
+    let test = "filter_exit_emits_oof_and_matches_snapshot";
     let fanout = std::process::Command::new("cargo")
         .args([
             "test",
             "-p",
             "volts-broker",
-            "filter_exit_emits_oof",
+            "--test",
+            "r6_issue79_regressions",
             "--release",
             "--locked",
+            "--",
+            "--exact",
+            test,
+            "--color=never",
         ])
-        .status()
+        .stderr(std::process::Stdio::inherit())
+        .output()
         .context("filter exit regression")?;
-    if !fanout.success() {
+    let output = String::from_utf8_lossy(&fanout.stdout);
+    print!("{output}");
+    if !fanout.status.success() || !output.contains(&format!("test {test} ... ok")) {
         bail!("R6_TAIL FAIL: filter exit fan-out regression");
     }
 

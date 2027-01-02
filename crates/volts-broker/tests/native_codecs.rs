@@ -121,6 +121,40 @@ impl Broker {
         (ws, w)
     }
 }
+// A text heartbeat can precede a binary row, even immediately after SUB_BOUND.
+// Keep one deadline across all intervening heartbeats.
+async fn delivery_bytes(
+    ws: &mut (impl futures_util::Stream<Item = tokio_tungstenite::tungstenite::Result<Message>> + Unpin),
+) -> Vec<u8> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await.unwrap().unwrap() {
+                Message::Binary(bytes) => return bytes,
+                Message::Text(text) => {
+                    let v: Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(v["op"], "HEARTBEAT", "unexpected control: {v}");
+                }
+                other => panic!("expected binary delivery, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn binary_reader_skips_only_interleaved_heartbeats() {
+    let heartbeat = Message::Text(json!({"op":"HEARTBEAT"}).to_string());
+    let mut frames = futures_util::stream::iter([
+        Ok(heartbeat.clone()),
+        Ok(heartbeat),
+        Ok(Message::Binary(vec![1, 2])),
+        Ok(Message::Binary(vec![3])),
+    ]);
+    assert_eq!(delivery_bytes(&mut frames).await, [1, 2]);
+    assert_eq!(delivery_bytes(&mut frames).await, [3]);
+}
+
 async fn recv(ws: &mut Ws) -> Value {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -917,12 +951,7 @@ async fn supplied_seven_step_bid_ask_trace_has_exact_outcomes_and_previous_versi
             level => assert_eq!(result["level"], level, "{result}"),
         }
         if !event["emit"].is_null() {
-            let frame = tokio::time::timeout(Duration::from_secs(5), reader.next())
-                .await
-                .unwrap()
-                .unwrap()
-                .unwrap();
-            let bytes = frame.into_data();
+            let bytes = delivery_bytes(&mut reader).await;
             let delivery = sbe_fixed::decode_delivery(&bytes, 1 << 20);
             let delivery = delivery.unwrap();
             assert_eq!(delivery.previous_version, head);

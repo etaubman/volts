@@ -1,0 +1,60 @@
+# The optional admin listener is private to this container's loopback.
+# Class-specific containers default to a one-shot status command for
+# isolation checks. A provider distribution supplies its own worker image.
+x-worker: &worker
+  profiles: ["worker-lab"]
+  image: volts-connect-admin:local
+  command: ["status"]
+  user: "65532:65532"
+  network_mode: none
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  cpus: 1.0
+  pids_limit: 64
+  ulimits:
+    core: 0
+services:
+  connect-admin:
+    profiles: ["connect"]
+    build:
+      context: ../..
+      dockerfile: connect/deploy/Dockerfile
+    image: volts-connect-admin:local
+    user: "65532:65532"
+    read_only: true
+    restart: "no"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 64
+    ulimits:
+      core: 0
+    volumes:
+      - admin-state:/state
+    tmpfs:
+      - /tmp:size=16m
+    healthcheck:
+      test: ["CMD", "connect-admin", "probe", "127.0.0.1:9070"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+  native:
+    <<: *worker
+    mem_limit: 256m
+    volumes: ["native-state:/state"]
+  jvm:
+    <<: *worker
+    mem_limit: 512m
+    volumes: ["jvm-state:/state"]
+  columnar:
+    <<: *worker
+    mem_limit: 512m
+    volumes: ["columnar-state:/state"]
+volumes:
+  admin-state: {}
+  native-state: {}
+  jvm-state: {}
+  columnar-state: {}
