@@ -47,6 +47,14 @@ The default process serves volatile state on loopback. Supply distinct numeric I
 | `--dx-view-batches` | false | Requires `--dx-commit-wake`. Reserved; exact query delivery stays in force |
 | `--dx-share-plans` | false | Requires `--dx-commit-wake`. Reserved; live queries keep private evaluators unless `--dx-plan-shadow` is also on |
 | `--dx-plan-shadow` | false | Requires `--dx-share-plans`. Records shadow registry attaches; private output stays authoritative |
+| `--codec-registry` | none | Experimental native codecs. Off unless the broker is built with `native-codecs` and this flag loads a catalog from one or more `--codec-layout` files with matching `--topic-manifest` files |
+| `--codec-layout` | none | Bind one SBE or Protobuf layout descriptor; repeat per native topic |
+| `--enable-protobuf` | false | Allow `flux.protobuf.v1` on descriptors with a Protobuf mapping |
+| `--native-mixed` | false | Allow authorized JSON access on native topics |
+| `--native-data-dir` | none | Separate journal root for native topics; do not combine with `--data-dir` |
+| `--create-native-root` | false | One-time initialization for a new `--native-data-dir` |
+| `--native-read-only` | false | Recover a native root without accepting new native writes |
+| `--native-no-bind` | false | Disable binary subprotocol negotiation on a read-only recovery instance |
 
 `--replicate-from` cannot combine with `--cluster-dir`. `--replication-sync-ack` requires `--data-dir`. A timeout can follow a local commit. See [replication and promotion](runbooks/multi-site-dr.md).
 

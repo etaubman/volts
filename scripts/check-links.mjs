@@ -45,6 +45,7 @@ function remoteTagSet() {
 }
 
 async function tagExists(tag) {
+  if (existsSync(join(root, `docs/releases/${tag}.md`))) return true;
   if (existsSync(join(root, ".git/refs/tags", tag))) return true;
   const packed = await read(join(root, ".git/packed-refs")).catch(() => "");
   if (packed.includes(`refs/tags/${tag}`)) return true;

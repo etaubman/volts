@@ -687,8 +687,14 @@
       "track": "Enhancements 05–15 · E05",
       "direction": null,
       "phaseRange": "P21–P23, S00–S16",
-      "status": "Planned",
-      "prs": [],
+      "status": "In progress",
+      "prs": [
+        {
+          "number": 552,
+          "url": "https://github.com/etaubman/volts/pull/552",
+          "merged": true
+        }
+      ],
       "goal": "Negotiate a native SBE body for eligible topics while JSON remains the default session codec.",
       "how": "The codec registry binds operator-owned layouts. SBE S00–S16 implement the native profile behind an explicit capability. Protobuf stays a future adapter with its own semantic checks.",
       "depends": [
@@ -1567,6 +1573,21 @@
           "number": 306,
           "url": "https://github.com/etaubman/volts/pull/306",
           "merged": false
+        },
+        {
+          "number": 565,
+          "url": "https://github.com/etaubman/volts/pull/565",
+          "merged": true
+        },
+        {
+          "number": 568,
+          "url": "https://github.com/etaubman/volts/pull/568",
+          "merged": true
+        },
+        {
+          "number": 569,
+          "url": "https://github.com/etaubman/volts/pull/569",
+          "merged": true
         }
       ],
       "goal": "Ship a separate opt-in connector platform that moves data between providers and VOLTS.",
@@ -1696,6 +1717,11 @@
               "number": 305,
               "url": "https://github.com/etaubman/volts/pull/305",
               "merged": true
+            },
+            {
+              "number": 568,
+              "url": "https://github.com/etaubman/volts/pull/568",
+              "merged": true
             }
           ],
           "gates": 2
@@ -1707,12 +1733,12 @@
           "requires": [
             "F06"
           ],
-          "status": "In progress",
+          "status": "Shipped, behind flag",
           "prs": [
             {
-              "number": 306,
-              "url": "https://github.com/etaubman/volts/pull/306",
-              "merged": false
+              "number": 569,
+              "url": "https://github.com/etaubman/volts/pull/569",
+              "merged": true
             }
           ],
           "gates": 2
@@ -1757,8 +1783,14 @@
           "requires": [
             "F08"
           ],
-          "status": "Planned",
-          "prs": [],
+          "status": "In progress",
+          "prs": [
+            {
+              "number": 565,
+              "url": "https://github.com/etaubman/volts/pull/565",
+              "merged": true
+            }
+          ],
           "gates": 2
         },
         {

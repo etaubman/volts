@@ -186,7 +186,7 @@ export function configurationNativeFlags() {
 
 export function whatsNewV030() {
   return `${/* template */ ""}
-<p class="lead">Changes merged to main since v0.2.0. Release notes for v0.3.0 are drafted in PR #623—not duplicated here.</p>
+<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.3.0">v0.3.0</a> since tag v0.2.0. The <a href="#changelog">changelog</a> has the release notes.</p>
 <h2 id="whats-new-console">Operations console<a class="anchor" href="#whats-new/whats-new-console">#</a></h2>
 <p>Isolated preview subscriptions, live filter preview, pin/compare on orders, SDK recipe checks, <code>volts watch --stream</code> command export, Python/TypeScript starters, schema review, symbol lists, <code>DESCRIBE_TOPIC</code> inspect, tape truncation notice, offline Connect inspection, and dashboard qualification harness. See <a href="#console">Operations console</a>.</p>
 <h2 id="whats-new-sdks">SDK streaming and conformance<a class="anchor" href="#whats-new/whats-new-sdks">#</a></h2>

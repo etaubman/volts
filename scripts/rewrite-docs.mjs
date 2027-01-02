@@ -153,7 +153,7 @@ const leads = {
   guides: "Short task recipes with the commands and programs in this checkout.",
   changelog: "Release notes for Volts, starting with v0.1.4.",
   about: "Developer documentation for Volts JSON v1 and broker operation.",
-  "whats-new": "Changes merged to main since v0.2.0. Release notes for v0.3.0 are drafted in PR #623—not duplicated here.",
+  "whats-new": "Changes in v0.3.0 since tag v0.2.0. The changelog has the release notes.",
   ...extraLeads,
   "use-cases": "Each page is a deployment pattern with real flags, client calls and limits.",
   "use-live-grid": "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
@@ -654,6 +654,8 @@ await session.send({ op: "PUBLISH", rid: "edit-1", topic: "docs", key: "note-1",
 const generated = JSON.parse(await read("website/data/generated-pages.json"));
 const roadmapData = await loadRoadmap(root);
 let index = await read("website/index.html");
+index = index.replace(/<span class="brand-version">v0\.2\.0<\/span>/, '<span class="brand-version">v0.3.0</span>');
+index = index.replace(/<span>Docs v0\.2\.0<\/span>/, "<span>Docs v0.3.0</span>");
 index = index.replaceAll('href="https://volts.ethantaubman.com/llms.txt"', 'href="llms.txt"');
 index = index.replaceAll('href="https://volts.ethantaubman.com/llms-full.txt"', 'href="llms-full.txt"');
 index = index.replace(/\n?<meta name="robots" content="noindex"\/>/, "");
@@ -840,7 +842,7 @@ const home = `<section class="page home" data-key="home" id="page-home">
 
 const newPages = {
   roadmap: renderRoadmapBody(roadmapData),
-  "whats-new": `${codebox("Shell", "git log v0.2.0..HEAD --merges --oneline | head")}${whatsNewV030()}
+  "whats-new": `${codebox("Shell", "git log v0.2.0..v0.3.0 --merges --oneline | head")}${whatsNewV030()}
 <h2 id="whats-new-v020">Earlier: v0.2.0 highlights<a class="anchor" href="#whats-new/whats-new-v020">#</a></h2>
 <p>Desk Performance switches (off by default), query builders, use-case chapters, and Connect F00–F06 workspace scaffolding. See <a href="#changelog">Changelog</a> for v0.2.0 detail.</p>`,
   ...extraPages,
@@ -1109,7 +1111,7 @@ const llms = `# Volts · Developer guide
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for Volts on main since v0.2.0 (v0.3.0 release notes: see PR #623 on GitHub). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for Volts on main, prepared as v0.3.0. The previous product tag is v0.2.0. Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
