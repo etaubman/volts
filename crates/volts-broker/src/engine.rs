@@ -4323,6 +4323,8 @@ impl Engine {
                         true
                     })
                     .unwrap_or(false);
+                #[cfg(feature = "route-counters")]
+                volts_storage::routes::DIRECT_REPLAY.record(used_direct);
                 if used_direct {
                     if budget == 0 {
                         break cursor.items.is_empty()
@@ -5288,6 +5290,8 @@ impl Engine {
             return;
         }
         let direct_live_only = self.resolve_direct_live_only_slot(prepared, new_doc);
+        #[cfg(feature = "route-counters")]
+        volts_storage::routes::DIRECT_DELIVERY.record(direct_live_only.is_some());
         if let (Some(idx), Some(doc)) = (direct_live_only, new_doc) {
             if self.shared_fanout.skip_idle_flush() {
                 let slot = self.slots[idx].as_mut().expect("resolved subscription");

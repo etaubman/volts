@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import sqlite3
 import unittest
 from uuid import uuid4
@@ -89,10 +90,15 @@ class NamedQueues(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await pub("ENQUEUE",**enqueue(jobId="X")))["code"],"SEQUENCE_CONFLICT")
             self.assertEqual((await pub("ENQUEUE",**enqueue(2,receipt="quorum-durable")))["code"],"UNSUPPORTED_RECEIPT")
             self.assertEqual((await pub("ENQUEUE",**enqueue(2,payload={"body":"a"*16384})))["code"],"TOO_LARGE")
-            grant,=await claim(first,120)
+            # Durable claim processing and a second round trip must fit inside
+            # the first lease, even when the CI host has slow disk writes.
+            grant,=await claim(first,2000)
             self.assertEqual(grant["attempt"],1)
+            expires = int(grant["leaseUntil"]) / 1000
+            self.assertLess(time.time(), expires, "first lease expired before the exclusion check")
             self.assertEqual(await claim(second),[])
-            await asyncio.sleep(0.17)
+            # The server runs on this host. Wait only for the remaining lease.
+            await asyncio.sleep(max(0, expires - time.time()) + 0.05)
             retry,=await claim(second)
             self.assertEqual(retry["attempt"],2)
             self.assertNotEqual(grant["leaseToken"],retry["leaseToken"])
@@ -125,15 +131,16 @@ class NamedQueues(unittest.IsolatedAsyncioTestCase):
     async def test_delay_renewal_and_dead_letter(self):
         async with self.session("publisher") as pub,self.session("alice") as worker:
             await pub("ENQUEUE",**enqueue())
-            job,=await claim(worker,200)
+            job,=await claim(worker,2000)
             self.assertEqual((await worker("EXTEND_LEASE",jobId="J1",leaseToken="wrong",leaseMs=400))["code"],"LEASE_LOST")
             self.assertEqual((await worker("EXTEND_LEASE",jobId=job["jobId"],leaseToken="stale",leaseMs=500))["code"],"LEASE_LOST")
             self.assertEqual((await worker("EXTEND_LEASE",**proof(job),leaseMs=5001))["code"],"BAD_SCHEMA")
             longer=await worker("EXTEND_LEASE",**proof(job),leaseMs=2500)
             self.assertGreater(int(longer["leaseUntil"]),int(job["leaseUntil"]))
-            self.assertEqual((await worker("RELEASE",**proof(job),delayMs=120))["outcome"],"released")
+            delay_ms = 1500
+            self.assertEqual((await worker("RELEASE",**proof(job),delayMs=delay_ms))["outcome"],"released")
             self.assertEqual(await claim(worker),[])
-            await asyncio.sleep(0.17)
+            await asyncio.sleep(delay_ms / 1000 + 0.05)
             for n in (2,3):
                 job,=await claim(worker)
                 self.assertEqual(job["attempt"],n)

@@ -7,6 +7,9 @@ use connect_volts_io::{Reader, ReaderSession, StrictSession, WriteIdentity};
 use serde_json::json;
 
 fn broker_bin() -> PathBuf {
+    if let Some(path) = std::env::var_os("CONNECT_BROKER_BIN") {
+        return PathBuf::from(path);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/release/volts-broker")
 }
 
@@ -21,10 +24,11 @@ fn free_port() -> u16 {
 #[tokio::test]
 async fn live_strict_publish_requires_durable_floor() {
     let broker = broker_bin();
-    if !broker.exists() {
-        eprintln!("skip: release broker missing");
-        return;
-    }
+    assert!(
+        broker.is_file(),
+        "required broker missing: {}",
+        broker.display()
+    );
     let ws_port = free_port();
     let admin_port = free_port();
     let data = std::env::temp_dir().join(format!("connect-f03-{}", std::process::id()));
@@ -66,6 +70,7 @@ async fn live_strict_publish_requires_durable_floor() {
         .await
         .expect("durable write");
     assert_eq!(offset, 1);
+    eprintln!("strict handshake, durable publish offset={offset}");
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -73,10 +78,11 @@ async fn live_strict_publish_requires_durable_floor() {
 #[tokio::test]
 async fn live_snapshot_cut_and_live_upsert() {
     let broker = broker_bin();
-    if !broker.exists() {
-        eprintln!("skip: release broker missing");
-        return;
-    }
+    assert!(
+        broker.is_file(),
+        "required broker missing: {}",
+        broker.display()
+    );
     let ws_port = free_port();
     let admin_port = free_port();
     let data = std::env::temp_dir().join(format!("connect-f04-{}", std::process::id()));
@@ -129,7 +135,10 @@ async fn live_snapshot_cut_and_live_upsert() {
         reader.expect_generation(generation);
     }
     loop {
-        let frame = reader_session.next_frame().await.expect("frame");
+        let frame = tokio::time::timeout(Duration::from_secs(10), reader_session.next_frame())
+            .await
+            .expect("broker frame timeout")
+            .expect("frame");
         let op = frame
             .get("op")
             .and_then(|value| value.as_str())
@@ -158,13 +167,17 @@ async fn live_snapshot_cut_and_live_upsert() {
         .await
         .expect("update row");
     loop {
-        let frame = reader_session.next_frame().await.expect("live frame");
+        let frame = tokio::time::timeout(Duration::from_secs(10), reader_session.next_frame())
+            .await
+            .expect("broker frame timeout")
+            .expect("live frame");
         if frame.get("op").and_then(|value| value.as_str()) == Some("UPSERT") {
             reader.apply(&frame).expect("apply upsert");
             break;
         }
     }
     assert_eq!(reader.visible()["order-1"].data["status"], "FILLED");
+    eprintln!("writer and reader handshakes, snapshot cut={cut}, live order-1 FILLED");
     let _ = child.kill();
     let _ = child.wait();
 }

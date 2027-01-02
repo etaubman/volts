@@ -18,6 +18,7 @@ name = "lease_walkthrough"
 path = "examples/lease_walkthrough.rs"
 
 [features]
+route-counters = []
 strict-crash-tests = []
 
 [dependencies]

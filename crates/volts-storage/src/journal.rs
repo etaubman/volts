@@ -12,16 +12,6 @@ use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
-use std::sync::atomic::{AtomicU64, Ordering};
-
-#[cfg(test)]
-static TEST_SUCCESSOR_PREPARE_DELAY_MS: AtomicU64 = AtomicU64::new(0);
-#[cfg(test)]
-static TEST_ACTIVE_FILE_TRY_CLONE_FAILS: AtomicU64 = AtomicU64::new(0);
-#[cfg(test)]
-static TEST_FSYNC_FAIL_REMAINING: AtomicU64 = AtomicU64::new(0);
-
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use volts_model::OwnerStore;
@@ -258,6 +248,8 @@ pub struct JournalWriter {
     /// Prepare the next segment's empty `.part` file on a worker thread when enabled.
     async_successor_prepare: bool,
     async_prepare: Option<AsyncPrepareHandle>,
+    #[cfg(test)]
+    prepare_delay: Duration,
     /// After ENOSPC (or equivalent) on prepare, stop retrying until rotation clears this.
     prepare_fail_closed: bool,
     rotation_stall: WalRotationStallStats,
@@ -318,6 +310,8 @@ impl SyncJob {
     /// `fsync` every file in order, stopping at the first failure.
     pub fn run(&self) -> std::io::Result<()> {
         for f in &self.files {
+            #[cfg(test)]
+            crate::faults::hit("wal.job")?;
             f.sync_data()?;
         }
         Ok(())
@@ -391,21 +385,6 @@ impl JournalWriter {
     #[cfg(test)]
     pub(crate) fn test_set_segment_bytes(&mut self, bytes: u64) {
         self.segment_bytes = bytes;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn test_set_successor_prepare_delay_ms(&mut self, ms: u64) {
-        TEST_SUCCESSOR_PREPARE_DELAY_MS.store(ms, Ordering::Relaxed);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn test_set_active_file_try_clone_failures(&mut self, n: u64) {
-        TEST_ACTIVE_FILE_TRY_CLONE_FAILS.store(n, Ordering::Relaxed);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn test_set_fsync_failures(&mut self, n: u64) {
-        TEST_FSYNC_FAIL_REMAINING.store(n, Ordering::Relaxed);
     }
 
     #[cfg(test)]
@@ -530,6 +509,8 @@ impl JournalWriter {
             prepared_successor: None,
             async_successor_prepare: true,
             async_prepare: None,
+            #[cfg(test)]
+            prepare_delay: Duration::ZERO,
             prepare_fail_closed: false,
             rotation_stall: WalRotationStallStats::default(),
             progress_version: 1,
@@ -639,6 +620,9 @@ impl JournalWriter {
         if self.buffer.is_empty() {
             return Ok(());
         }
+        #[cfg(test)]
+        let result = crate::faults::write("wal.write", &mut self.file, &self.buffer);
+        #[cfg(not(test))]
         let result = self.file.write_all(&self.buffer);
         self.buffer.clear();
         if let Err(e) = result {
@@ -723,6 +707,9 @@ impl JournalWriter {
         if offset == 1 {
             crate::failpoint::crash_boundary(&self.dir, "buffered");
         }
+        #[cfg(feature = "route-counters")]
+        crate::routes::DEFERRED_WAL
+            .record(self.deferred && self.buffer.len() < DEFERRED_WRITE_BYTES);
         if !self.deferred || self.buffer.len() >= DEFERRED_WRITE_BYTES {
             self.write_buffered()?;
         }
@@ -785,13 +772,7 @@ impl JournalWriter {
 
     fn fsync_file(file: &File) -> std::io::Result<()> {
         #[cfg(test)]
-        {
-            let remaining = TEST_FSYNC_FAIL_REMAINING.load(Ordering::Relaxed);
-            if remaining > 0 {
-                TEST_FSYNC_FAIL_REMAINING.store(remaining - 1, Ordering::Relaxed);
-                return Err(std::io::Error::other("injected fsync failure"));
-            }
-        }
+        crate::faults::hit("wal.sync")?;
         file.sync_all()
     }
 
@@ -804,15 +785,7 @@ impl JournalWriter {
 
     fn try_clone_active_file(&self) -> Result<File, JournalError> {
         #[cfg(test)]
-        {
-            let remaining = TEST_ACTIVE_FILE_TRY_CLONE_FAILS.load(Ordering::Relaxed);
-            if remaining > 0 {
-                TEST_ACTIVE_FILE_TRY_CLONE_FAILS.store(remaining - 1, Ordering::Relaxed);
-                return Err(JournalError::Io(std::io::Error::other(
-                    "injected active file clone failure",
-                )));
-            }
-        }
+        crate::faults::hit("wal.clone")?;
         self.file.try_clone().map_err(JournalError::from)
     }
 
@@ -1029,7 +1002,15 @@ impl JournalWriter {
         }
         self.rotation_lane_mut().prepare_attempts += 1;
         let path_worker = path.clone();
-        let join = std::thread::spawn(move || run_async_successor_prepare(path_worker));
+        #[cfg(test)]
+        let delay = self.prepare_delay;
+        let join = std::thread::spawn(move || {
+            #[cfg(test)]
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+            run_async_successor_prepare(path_worker)
+        });
         self.async_prepare = Some(AsyncPrepareHandle {
             next_id,
             path,
@@ -1573,13 +1554,6 @@ fn cleanup_unused_successor_part(part: &Path) {
 }
 
 fn run_async_successor_prepare(path_worker: PathBuf) -> std::io::Result<()> {
-    #[cfg(test)]
-    {
-        let ms = TEST_SUCCESSOR_PREPARE_DELAY_MS.load(Ordering::Relaxed);
-        if ms > 0 {
-            std::thread::sleep(Duration::from_millis(ms));
-        }
-    }
     OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -2914,7 +2888,7 @@ mod wal_rotation {
     fn rapid_rotations_with_slow_prepare_do_not_block_owner() {
         let dir = TempDir::new().unwrap();
         let mut wal = open_wal(dir.path(), 400);
-        wal.test_set_successor_prepare_delay_ms(80);
+        wal.prepare_delay = Duration::from_millis(80);
         let start = Instant::now();
         let n = 60u64;
         for offset in 1..=n {
@@ -3015,13 +2989,13 @@ mod wal_sync_safety {
             wal.test_retired_segment_count() >= 1,
             "rotation should leave a retired segment"
         );
-        wal.test_set_active_file_try_clone_failures(1);
+        crate::faults::arm("wal.clone", crate::faults::Action::Io);
         let idle = Duration::ZERO;
         assert!(matches!(wal.take_idle_sync(idle), Err(JournalError::Io(_))));
         let retired_after_fail = wal.test_retired_segment_count();
         assert!(retired_after_fail >= 1);
         assert!(!wal.sync_stats().in_flight);
-        wal.test_set_active_file_try_clone_failures(0);
+        crate::faults::consumed();
         let job = wal.take_idle_sync(idle).unwrap().expect("retry claim");
         assert!(job.files.len() > retired_after_fail);
         job.run().unwrap();
@@ -3037,12 +3011,38 @@ mod wal_sync_safety {
         wal.set_background_sync(false);
         assert!(wal.test_retired_segment_count() >= 1);
         let synced_before = wal.sync_stats().synced_through;
-        wal.test_set_fsync_failures(1);
-        let err = wal.sync().unwrap_err();
-        assert!(err.to_string().contains("injected fsync"));
+        crate::faults::arm("wal.sync", crate::faults::Action::Io);
+        assert!(matches!(wal.sync(), Err(JournalError::Io(_))));
+        crate::faults::consumed();
         assert!(wal.test_retired_segment_count() >= 1);
         assert!(wal.sync_stats().fenced.is_some());
         assert_eq!(wal.sync_stats().synced_through, synced_before);
+    }
+
+    #[test]
+    fn injected_sync_and_clone_errors_stay_on_the_arming_thread() {
+        for site in ["wal.sync", "wal.clone"] {
+            let dir = TempDir::new().unwrap();
+            let mut wal = open_bg(dir.path(), 256);
+            rotate_once(&mut wal);
+            crate::faults::arm(site, crate::faults::Action::Io);
+            std::thread::spawn(|| {
+                let dir = TempDir::new().unwrap();
+                let mut other = open_bg(dir.path(), 256);
+                other.append_entry(&entry(1)).unwrap();
+                other.sync().unwrap();
+                other.try_clone_active_file().unwrap();
+            })
+            .join()
+            .unwrap();
+            let result = if site == "wal.sync" {
+                wal.sync()
+            } else {
+                wal.try_clone_active_file().map(drop)
+            };
+            assert!(matches!(result, Err(JournalError::Io(_))));
+            crate::faults::consumed();
+        }
     }
 
     #[test]

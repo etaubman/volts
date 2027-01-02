@@ -1,5 +1,7 @@
 # Volts client SDKs
 
+See the [live JSON matrix](../docs/SDK_CONFORMANCE.md) for the shared cases, per-SDK commands and private builds. The [React hooks](react/README.md) use the TypeScript session.
+
 Eight language bindings connect to the same `flux.json.v1` WebSocket API. Pick a package under this directory, or read the [per-language capability matrix](../docs/CLIENT_CAPABILITY_MATRIX.md) before choosing.
 
 | Language | Path | Session tier |
@@ -10,8 +12,8 @@ Eight language bindings connect to the same `flux.json.v1` WebSocket API. Pick a
 | C | [c](c/README.md) | Decode + blocking FFI session |
 | C++ | [cpp](cpp/README.md) | C++ wrapper over C session |
 | Java | [java](java/README.md) | Blocking and asynchronous sessions |
-| C# | [csharp](csharp/README.md) | Wire fixture + example session |
-| Go | [go](go/) | Typed reads and explicit reconnect |
+| C# | [csharp](csharp/README.md) | Async reads and ordered JSON frames |
+| Go | [go](go/) | Typed reads and dedicated JSON streams |
 
 For experimental SBE and Protobuf transport, use the separate [Rust and Java clients](../docs/CLIENT_CAPABILITY_MATRIX.md#experimental-sbe-and-protobuf). TypeScript decodes the sample business records offline. The [native interoperability test](../spec/sbe/v1/README.md#clients-and-verification) runs against a disposable broker.
 

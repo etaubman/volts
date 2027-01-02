@@ -140,6 +140,8 @@ fn cached_env_tag() -> u8 {
 }
 
 pub fn check(point: FailPoint) -> Result<(), FailPointCrash> {
+    #[cfg(test)]
+    crate::faults::hit(point.name()).expect("use I/O sites for errors");
     if FAILPOINT_ARMED.load(Ordering::SeqCst) {
         if FAILPOINT_NAME.get().is_some_and(|n| n == point.name()) {
             return Err(FailPointCrash(point));

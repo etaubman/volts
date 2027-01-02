@@ -25,7 +25,7 @@
   "counts": {
     "cli-flag": 39,
     "error-code": 24,
-    "sdk-method": 197,
+    "sdk-method": 201,
     "sdk-type": 39,
     "sdk-export": 91,
     "binary-codec": 5,
@@ -2875,6 +2875,15 @@
       "signature": "VoltsSession.topic(self, name: str, decode: Callable[[Frame], Any] | None = None)"
     },
     {
+      "id": "python.VoltsSession.send_frame",
+      "kind": "sdk-method",
+      "name": "send_frame",
+      "owner": "VoltsSession",
+      "language": "python",
+      "file": "session.py",
+      "signature": "VoltsSession.send_frame(self, frame: Frame)"
+    },
+    {
       "id": "python.VoltsSession.receive",
       "kind": "sdk-method",
       "name": "receive",
@@ -3030,6 +3039,30 @@
       "owner": "VoltsSession",
       "language": "java",
       "signature": "VoltsSession.connectDx"
+    },
+    {
+      "id": "java.VoltsSession.connectStreams",
+      "kind": "sdk-method",
+      "name": "connectStreams",
+      "owner": "VoltsSession",
+      "language": "java",
+      "signature": "VoltsSession.connectStreams"
+    },
+    {
+      "id": "java.VoltsSession.sendFrame",
+      "kind": "sdk-method",
+      "name": "sendFrame",
+      "owner": "VoltsSession",
+      "language": "java",
+      "signature": "VoltsSession.sendFrame"
+    },
+    {
+      "id": "java.VoltsSession.receiveFrame",
+      "kind": "sdk-method",
+      "name": "receiveFrame",
+      "owner": "VoltsSession",
+      "language": "java",
+      "signature": "VoltsSession.receiveFrame"
     },
     {
       "id": "java.VoltsSession.welcome",
