@@ -111,6 +111,20 @@ ${outputs.join("\n\n")}
 </details>`);
 }
 
+// The Bash preflight reads data only. Keep the recipe allowlist usable even
+// when Node, Cargo and the language-specific toolchain are missing.
+const checks = catalog.flatMap(({ id, recipes }) =>
+  recipes.map(recipe => {
+    assert.match(recipe.id, /^[a-z][a-z0-9-]*$/);
+    return id + " " + recipe.id;
+  })).join("\n") + "\n";
+const checkList = "examples/generated/preflight.txt";
+if (process.argv.includes("--check")) {
+  assert.equal(await read(checkList), checks, "Regenerate the recipe preflight list");
+} else {
+  await writeFile(new URL(checkList, root), checks);
+}
+
 // Only the marked ranges belong to this generator. Surrounding chapter
 // text, cross-links and navigation are maintained by the guide authors.
 for (const [path, blocks] of [

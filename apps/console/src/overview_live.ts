@@ -116,6 +116,7 @@ export function overviewEmptyRowHtml(
 
 export function buildOverviewTapeRows(
   tape: {
+    ordinal?: number;
     t: number;
     op: string;
     topic: string;
@@ -131,7 +132,7 @@ export function buildOverviewTapeRows(
       { ...r.raw, key: r.key || (r.raw.key != null ? String(r.raw.key) : undefined) },
       r.t,
     );
-    const rowKey = tapeRowKey(r.t, r.op, identity);
+    const rowKey = r.ordinal === undefined ? tapeRowKey(r.t, r.op, identity) : String(r.ordinal);
     // Keep this display fallback aligned with the live tape's tapeOffset.
     const offset = r.raw.offset ?? r.raw.dseq ?? "—";
     const displayKey = r.key || identity;
