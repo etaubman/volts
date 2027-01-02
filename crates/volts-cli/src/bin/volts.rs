@@ -7,6 +7,8 @@ mod plan;
 mod schema;
 #[path = "application/session.rs"]
 mod session;
+#[path = "application/stream.rs"]
+mod stream;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
@@ -91,10 +93,12 @@ enum Command {
     Watch {
         #[command(flatten)]
         query: plan::Query,
-        #[arg(long, default_value_t = 100)]
-        limit: u32,
+        #[arg(long, conflicts_with = "stream")]
+        limit: Option<u32>,
         #[arg(long)]
         snapshot_only: bool,
+        #[command(flatten)]
+        stream_options: stream::Options,
     },
     /// Print a bounded sorted viewport. Repeat --move for subsequent offsets.
     Viewport {
@@ -329,10 +333,30 @@ async fn run(cli: &Cli) -> Result<()> {
                 query,
                 limit,
                 snapshot_only,
+                stream_options,
             } => {
+                if stream_options.stream {
+                    if !matches!(cli.format, Format::Jsonl) || cli.endpoint.is_none() {
+                        return Err(INPUT);
+                    }
+                    return stream::run(
+                        &mut session,
+                        &endpoint,
+                        query,
+                        *snapshot_only,
+                        stream_options,
+                    )
+                    .await;
+                }
                 return session
-                    .watch(query, *limit, *snapshot_only, &[], &cli.format)
-                    .await
+                    .watch(
+                        query,
+                        limit.unwrap_or(100),
+                        *snapshot_only,
+                        &[],
+                        &cli.format,
+                    )
+                    .await;
             }
             Viewport {
                 query,

@@ -251,6 +251,9 @@ mod tests {
         };
         let sandbox = TransformSandbox::new(cfg).expect("sandbox");
         let wasm = wat_module(INFINITE_LOOP);
+        // The guest deadline starts at invocation. Compile this exact module
+        // before timing so a cold compiler cannot consume the guest budget.
+        sandbox.try_link(&wasm).expect("compile and link loop");
         let started = Instant::now();
         let err = sandbox
             .run_transform(&wasm, 1)
