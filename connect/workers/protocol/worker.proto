@@ -1,0 +1,51 @@
+syntax = "proto3";
+package volts.connect.worker.v1;
+option java_package = "dev.volts.worker.rpc";
+option java_multiple_files = true;
+
+// Only the worker owns vendor callbacks. Each stream carries one fenced task.
+service Supervisor {
+  rpc Run(stream Envelope) returns (stream Envelope);
+}
+message Envelope {
+  uint64 epoch = 1;
+  oneof op {
+    Hello hello = 2;
+    Credit credit = 3;
+    Record record = 4;
+    Settlement settle = 5;
+    Barrier checkpoint = 6;
+    Heartbeat heartbeat = 7;
+    Drain drain = 8;
+  }
+}
+message Hello {
+  uint32 major = 1;
+  uint32 minor = 2;
+  repeated string capabilities = 3;
+  string schema = 4;
+  string principal = 5;
+}
+message Credit {
+  uint32 records = 1;
+  uint32 bytes = 2;
+}
+message Record {
+  uint64 ordinal = 1;
+  string event_id = 2;
+  string schema = 3;
+  bytes payload = 4;
+}
+message Settlement {
+  enum Outcome {
+    UNKNOWN = 0;
+    CONFIRMED = 1;
+    UNCERTAIN = 2;
+  }
+  uint64 ordinal = 1;
+  string event_id = 2;
+  Outcome outcome = 3;
+}
+message Barrier { uint64 through = 1; }
+message Heartbeat { uint64 counter = 1; }
+message Drain { uint64 through = 1; }

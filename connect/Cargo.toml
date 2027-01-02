@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/columnar",
+    "workers/protocol",
     "crates/contract",
     "crates/store",
     "crates/runtime",
