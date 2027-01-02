@@ -1,0 +1,202 @@
+{
+  "revision": "cb604be31678ef4109e52029e67d9b9ed4353c51",
+  "target": "x86_64-pc-windows-msvc",
+  "rust": "1.88.0",
+  "brokerSha256": "f829e544508e9f5fa110dae4d53d881300cc7e4828badd8d246329536fe1f5cf",
+  "driverSha256": "e6c95797a4da51de1a2935fc140b7010a585fdf033fb6755795d1ceda75f40f0",
+  "strict": true,
+  "scenario": "ramp.durable.1sub",
+  "offeredPerSecond": 1000,
+  "seconds": 3,
+  "verdict": "INVALID",
+  "runs": [
+    {
+      "round": 1,
+      "side": "a",
+      "passed": false,
+      "failures": [
+        "no fixed-rate step qualified (lossless, at least 95% of the offered rate, p99 under 5 ms)"
+      ],
+      "readerP99Ms": 835.584,
+      "intended": 3000,
+      "submitted": 3000,
+      "acked": 3000,
+      "observed": 3000,
+      "drops": 0,
+      "duplicates": 0,
+      "gaps": 0,
+      "unresolved": 0,
+      "errors": 0,
+      "achieved_in": 984.7868486312037,
+      "receiptAudit": {
+        "applied": 0,
+        "brokerErrors": 0,
+        "duplicateId": 0,
+        "durable": 3000,
+        "invalidId": 0,
+        "invalidReceipt": 0,
+        "malformed": 0,
+        "probeErrors": 0,
+        "strict": true,
+        "written": 0
+      }
+    },
+    {
+      "round": 1,
+      "side": "b",
+      "passed": false,
+      "failures": [
+        "no fixed-rate step qualified (lossless, at least 95% of the offered rate, p99 under 5 ms)"
+      ],
+      "readerP99Ms": 917.504,
+      "intended": 3000,
+      "submitted": 3000,
+      "acked": 3000,
+      "observed": 3000,
+      "drops": 0,
+      "duplicates": 0,
+      "gaps": 0,
+      "unresolved": 0,
+      "errors": 0,
+      "achieved_in": 995.7839172798317,
+      "receiptAudit": {
+        "applied": 0,
+        "brokerErrors": 0,
+        "duplicateId": 0,
+        "durable": 3000,
+        "invalidId": 0,
+        "invalidReceipt": 0,
+        "malformed": 0,
+        "probeErrors": 0,
+        "strict": true,
+        "written": 0
+      }
+    },
+    {
+      "round": 2,
+      "side": "b",
+      "passed": false,
+      "failures": [
+        "no fixed-rate step qualified (lossless, at least 95% of the offered rate, p99 under 5 ms)",
+        "step 1000: achieved ingress 915/s below 95% of offered 1000/s"
+      ],
+      "readerP99Ms": 1196.032,
+      "intended": 3000,
+      "submitted": 3000,
+      "acked": 3000,
+      "observed": 3000,
+      "drops": 0,
+      "duplicates": 0,
+      "gaps": 0,
+      "unresolved": 0,
+      "errors": 0,
+      "achieved_in": 915.3424204460647,
+      "receiptAudit": {
+        "applied": 0,
+        "brokerErrors": 0,
+        "duplicateId": 0,
+        "durable": 3000,
+        "invalidId": 0,
+        "invalidReceipt": 0,
+        "malformed": 0,
+        "probeErrors": 0,
+        "strict": true,
+        "written": 0
+      }
+    },
+    {
+      "round": 2,
+      "side": "a",
+      "passed": false,
+      "failures": [
+        "no fixed-rate step qualified (lossless, at least 95% of the offered rate, p99 under 5 ms)"
+      ],
+      "readerP99Ms": 18.688,
+      "intended": 3000,
+      "submitted": 3000,
+      "acked": 3000,
+      "observed": 3000,
+      "drops": 0,
+      "duplicates": 0,
+      "gaps": 0,
+      "unresolved": 0,
+      "errors": 0,
+      "achieved_in": 997.319040200102,
+      "receiptAudit": {
+        "applied": 0,
+        "brokerErrors": 0,
+        "duplicateId": 0,
+        "durable": 3000,
+        "invalidId": 0,
+        "invalidReceipt": 0,
+        "malformed": 0,
+        "probeErrors": 0,
+        "strict": true,
+        "written": 0
+      }
+    },
+    {
+      "round": 3,
+      "side": "a",
+      "passed": false,
+      "failures": [
+        "no fixed-rate step qualified (lossless, at least 95% of the offered rate, p99 under 5 ms)",
+        "step 1000: achieved ingress 561/s below 95% of offered 1000/s"
+      ],
+      "readerP99Ms": 2228.224,
+      "intended": 3000,
+      "submitted": 3000,
+      "acked": 3000,
+      "observed": 3000,
+      "drops": 0,
+      "duplicates": 0,
+      "gaps": 0,
+      "unresolved": 0,
+      "errors": 0,
+      "achieved_in": 560.8045196956043,
+      "receiptAudit": {
+        "applied": 0,
+        "brokerErrors": 0,
+        "duplicateId": 0,
+        "durable": 3000,
+        "invalidId": 0,
+        "invalidReceipt": 0,
+        "malformed": 0,
+        "probeErrors": 0,
+        "strict": true,
+        "written": 0
+      }
+    },
+    {
+      "round": 3,
+      "side": "b",
+      "passed": false,
+      "failures": [
+        "no fixed-rate step qualified (lossless, at least 95% of the offered rate, p99 under 5 ms)"
+      ],
+      "readerP99Ms": 29.952,
+      "intended": 3000,
+      "submitted": 3000,
+      "acked": 3000,
+      "observed": 3000,
+      "drops": 0,
+      "duplicates": 0,
+      "gaps": 0,
+      "unresolved": 0,
+      "errors": 0,
+      "achieved_in": 999.3717948897323,
+      "receiptAudit": {
+        "applied": 0,
+        "brokerErrors": 0,
+        "duplicateId": 0,
+        "durable": 3000,
+        "invalidId": 0,
+        "invalidReceipt": 0,
+        "malformed": 0,
+        "probeErrors": 0,
+        "strict": true,
+        "written": 0
+      }
+    }
+  ]
+}

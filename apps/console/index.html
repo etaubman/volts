@@ -77,7 +77,9 @@
             <div class="nav-label">Data &amp; Queries</div>
             <button type="button" class="nav-item" data-panel="panel-sow" data-icon="topics"><span>Topics &amp; SOW</span></button>
             <button type="button" class="nav-item" data-panel="panel-subscribers" data-icon="subscriber"><span>Subscribers</span></button>
+            <button type="button" class="nav-item" data-panel="panel-connections" data-icon="topics"><span>Connections</span></button>
             <button type="button" class="nav-item" data-panel="panel-joins" data-icon="database"><span>Views &amp; Joins</span></button>
+            <button type="button" class="nav-item" data-panel="panel-schema" data-icon="database"><span>Schemas</span></button>
             <button type="button" class="nav-item" data-panel="panel-sql" data-icon="terminal"><span>SQL Studio</span></button>
           </div>
           <div class="nav-group">
@@ -146,7 +148,7 @@
             <button type="button" id="inspector-toggle" class="btn-sm" title="Toggle inspector">
               Inspector
             </button>
-            <span id="live-indicator" class="live-pill live">LIVE</span>
+            <span id="live-indicator" class="live-pill paused">STALE</span>
             <button
               type="button"
               id="theme-toggle"
@@ -248,8 +250,9 @@
           >
             <div class="panel-head">
               <h2 class="panel-title">Live Stream &amp; SOW</h2>
-              <span id="live-tape-badge" class="live-pill live" aria-live="polite">LIVE</span>
+              <span id="live-tape-badge" class="live-pill paused" aria-live="polite">STALE</span>
             </div>
+            <output id="tape-gap" role="status"></output>
             <div class="toolbar panel-toolbar">
               <input
                 id="stream-filter"
@@ -265,6 +268,20 @@
                 Show PROGRESS
               </label>
               <button type="button" id="reconnect" class="btn-sm">Reconnect</button>
+            </div>
+            <div class="watch-panel">
+              <div class="watch-toolbar">
+                <label>Shell stream
+                  <select id="watch-mode">
+                    <option value="snapshot">Snapshot only</option>
+                    <option value="follow">Snapshot + follow</option>
+                    <option value="resume">Resume + follow</option>
+                  </select>
+                </label>
+                <button type="button" class="btn-sm" id="watch-copy" disabled>Copy command</button>
+              </div>
+              <textarea id="watch-command" rows="2" readonly aria-label="POSIX shell command for the accepted source"></textarea>
+              <span id="watch-note"></span>
             </div>
             <div class="tape-wrap dense-scroll">
               <table class="dense-table kbd-table" id="tape-table" aria-label="Live event tape">
@@ -286,7 +303,7 @@
           <section id="panel-sow" class="view-panel view-panel-dense" role="tabpanel" hidden tabindex="0">
             <div class="panel-head">
               <h2 class="panel-title">Topics &amp; SOW</h2>
-              <span id="sow-live-badge" class="live-pill live" aria-live="polite">LIVE</span>
+              <span id="sow-live-badge" class="live-pill paused" aria-live="polite">STALE</span>
             </div>
             <div class="toolbar panel-toolbar">
               <div class="filter-row">
@@ -297,7 +314,10 @@
                   value="/status = 'WORKING'"
                   aria-label="SOW filter expression"
                 />
-                <button type="button" id="filter-apply" class="btn-sm">Apply</button>
+                <button type="button" id="filter-preview" class="btn-sm" aria-describedby="preview-cost">Preview</button>
+                <button type="button" id="filter-apply" class="btn-sm" disabled>Apply</button>
+                <button type="button" id="filter-cancel" class="btn-sm" disabled>Cancel</button>
+                <button type="button" id="filter-refresh" class="btn-sm danger" hidden>Refresh with gap</button>
                 <button type="button" class="chip" data-filter="/status = 'WORKING'">WORKING</button>
                 <button type="button" class="chip" data-filter="/region = 'EMEA'">EMEA</button>
               </div>
@@ -307,6 +327,16 @@
                 <button type="button" id="wb-delete" class="btn-sm danger">Delete</button>
               </div>
             </div>
+            <label class="watch-symbols">Symbols
+              <input id="watch-symbols" type="text" class="filter-input" maxlength="4096"
+                placeholder="All symbols · e.g. MSFT, NVDA" autocomplete="off" />
+              <span>Up to 256 · preview replaces the filter subscription on Apply</span>
+            </label>
+            <div class="filter-context">
+              <span id="accepted-filter" tabindex="0"></span>
+              <span id="preview-cost">Preview may scan the topic · 1 extra stream · 8 MiB · 30 s</span>
+            </div>
+            <div id="subscription-notice" role="status" tabindex="0"></div>
             <input
               id="sow-grid-search"
               type="search"
@@ -338,7 +368,7 @@
                     <th scope="col">Desk</th>
                   </tr>
                 </thead>
-                <tbody></tbody>
+                <tbody tabindex="0" aria-label="Orders, use arrow keys and Enter to inspect"></tbody>
               </table>
             </div>
           </section>
@@ -592,12 +622,79 @@
             </div>
             <pre id="parity-view" class="mono-block panel-scroll-fill" aria-live="polite">loading parity evidence…</pre>
           </section>
+          <section id="panel-connections" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>Connections · offline inspection</h2>
+            <strong>Static plan · runtime status and lag unavailable</strong>
+            <p>Choose the public JSON report from <code>volts-connect inspect</code>. Keep route files and credentials outside the browser.</p>
+            <input id="route-report" aria-label="Inspection report" type="file" accept=".json">
+            <button type="button" id="route-clear">Clear report</button>
+            <p id="route-summary" role="status">No report loaded</p>
+            <div class="schema-pair">
+              <select id="route-list" size="8" aria-label="Routes"></select>
+              <output id="route-detail"></output>
+            </div>
+          </section>
+          <section id="panel-schema" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2 class="panel-title">Schemas</h2>
+            <div class="topic-inspection">
+              <button type="button" id="schema-inspect" class="btn-sm" disabled>Inspect active topic</button>
+              <output id="schema-observed" role="status">No live topic</output>
+            </div>
+            <p>Paste two v1 JSON manifests. Review and generate locally. Broker policy and validation stay unchanged.</p>
+            <div class="schema-pair">
+              <label>Current manifest<textarea spellcheck="false" id="schema-source"></textarea></label>
+              <label>Proposed manifest<textarea spellcheck="false" id="schema-target"></textarea></label>
+            </div>
+            <div class="toolbar">
+              <button type="button" id="schema-review" class="btn-sm">Review &amp; generate</button>
+              <button type="button" id="schema-example" class="btn-sm">Load example</button>
+            </div>
+            <output id="schema-status" role="status"></output>
+            <div id="schema-output" hidden>
+              <div class="schema-pair">
+                <article class="card"><strong>Current reader · proposed writes</strong><pre id="schema-current"></pre></article>
+                <article class="card"><strong>Proposed reader · current writes</strong><pre id="schema-proposed"></pre></article>
+              </div>
+              <div class="schema-links">
+                <a id="schema-ts" download="topic.ts">TypeScript model &amp; codec</a>
+                <a id="schema-rust" download="topic.rs">Rust model &amp; codec</a>
+              </div>
+              <p>Proposed SHA-256 · <code id="schema-hash"></code></p>
+              <details><summary>Sample proposed payload</summary><pre id="schema-sample"></pre></details>
+            </div>
+          </section>
           <section id="panel-demo" class="view-panel" role="tabpanel" hidden tabindex="0">
             <h2>Seeded demo &amp; load controls</h2>
             <div class="demo-controls">
               <button id="demo-burst" type="button" class="btn-sm primary">Send demo burst</button>
               <button id="demo-refresh-metrics" type="button" class="btn-sm">Refresh metrics</button>
             </div>
+            <article class="card recipe-card" aria-labelledby="recipe-title">
+              <h2 id="recipe-title">Check a recipe</h2>
+              <div class="recipe-line">
+                <label>Language<select id="recipe-language"></select></label>
+                <label>Recipe<select id="recipe-task"></select></label>
+              </div>
+              <p id="recipe-info"></p>
+              <button type="button" class="btn-sm" hidden id="starter-create">Create starter</button>
+              <div id="starter-preview" hidden>
+                <strong id="starter-summary"></strong>
+                <p>Local SDK, disposable broker test and configuration. Expect a snapshot at 0 and an update to 25.</p>
+                <pre id="starter-files" tabindex="0"></pre>
+                <a id="starter-download">Download starter (.tar)</a>
+                <p>Preview from the checkout</p>
+                <code id="starter-init"></code>
+              </div>
+              <p>Run this in the checkout on Linux with Bash 5. It checks local tools without installing packages or opening a broker.</p>
+              <div class="recipe-line">
+                <textarea id="recipe-command" rows="2" aria-label="Local preflight command" readonly></textarea>
+                <button id="recipe-copy" class="btn-sm" type="button">Copy check</button>
+              </div>
+              <label>Paste the JSON report from your machine
+                <textarea id="recipe-report" rows="2" maxlength="16384" spellcheck="false" autocomplete="off"></textarea>
+              </label>
+              <output id="recipe-result" role="status"></output>
+            </article>
             <div id="analytics-summary" class="mono-block" aria-live="polite"></div>
           </section>
           </div>
@@ -606,6 +703,13 @@
               <h2>Inspector</h2>
               <button type="button" id="inspector-copy-json" class="btn-sm" title="Copy JSON">Copy JSON</button>
               <button type="button" id="inspector-close" class="icon-btn" aria-label="Close inspector">×</button>
+            </div>
+            <div id="order-tools" hidden>
+              <button id="order-pin" class="btn-sm" type="button">Pin order</button>
+              <button id="order-compare" class="btn-sm" type="button" disabled>Compare with latest</button>
+              <button id="order-follow" class="btn-sm" type="button">Follow again</button>
+              <button id="order-copy" class="btn-sm" type="button" disabled>Copy diff</button>
+              <span id="order-status" role="status"></span>
             </div>
             <div id="inspector-body" class="inspector-scroll mono-block"></div>
           </aside>

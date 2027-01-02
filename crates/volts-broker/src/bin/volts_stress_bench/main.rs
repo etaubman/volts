@@ -48,6 +48,8 @@ mod driver;
 mod env_info;
 #[cfg(feature = "native-codecs")]
 mod idle;
+#[cfg(feature = "benchmark-idle-tests")]
+mod idle_query;
 mod latency;
 mod load;
 mod manifest;
@@ -295,6 +297,8 @@ struct Broker {
     spec: BrokerSpec,
     #[cfg(feature = "native-codecs")]
     idle: Option<idle::Sessions>,
+    #[cfg(feature = "benchmark-idle-tests")]
+    idle_query: Option<Mutex<idle_query::Session>>,
 }
 
 // Ask the kernel for two distinct ports and hold both until just before
@@ -382,8 +386,14 @@ impl Broker {
             spec,
             #[cfg(feature = "native-codecs")]
             idle: None,
+            #[cfg(feature = "benchmark-idle-tests")]
+            idle_query: None,
         };
         b.spec.wait_ready(&mut b.child);
+        #[cfg(feature = "benchmark-idle-tests")]
+        if std::env::var_os("VOLTS_BENCH_IDLE_QUERY").is_some() {
+            b.idle_query = Some(Mutex::new(idle_query::open(&b)));
+        }
         #[cfg(feature = "native-codecs")]
         if let Some(config) = idle {
             b.idle = Some(config.open(&b).expect("J2 authenticated idle bindings"));
@@ -946,6 +956,10 @@ fn save_bench_metrics(cli: &Cli, broker: &Broker, id: &str, topic: &str) {
     #[cfg(feature = "native-codecs")]
     if let Some(sessions) = &broker.idle {
         sessions.verify(broker).expect("J2 idle session audit");
+    }
+    #[cfg(feature = "benchmark-idle-tests")]
+    if let Some(session) = &broker.idle_query {
+        idle_query::verify(&mut session.lock().unwrap());
     }
     let payload = json!({
         "case": id, "brokerPid": broker.pid(), "topic": topic, "complete": complete,

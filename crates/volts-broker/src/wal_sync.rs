@@ -156,7 +156,15 @@ impl WalSyncFlusher {
             };
             let worker = lane.clone();
             let result = tokio::task::spawn_blocking(move || {
+                #[cfg(feature = "strict-crash-tests")]
+                if through == 1 && worker.wal_sync_stats().written_through == through {
+                    volts_storage::failpoint::crash_boundary(&worker.partition_dir, "written");
+                }
                 let first = run(&worker, &job);
+                #[cfg(feature = "strict-crash-tests")]
+                if through == 1 && first.is_ok() {
+                    volts_storage::failpoint::crash_boundary(&worker.partition_dir, "synced");
+                }
                 let result = match first {
                     Ok(()) => Ok(()),
                     Err(_) => {
