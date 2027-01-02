@@ -162,11 +162,19 @@ impl Reader {
         if self.active_revision.is_none() {
             return Err(ReaderError::IncompleteSnapshot);
         }
+        if self.blocked.is_some()
+            || self.staging.is_some()
+            || self
+                .progress
+                .applied_offset
+                .is_none_or(|applied| cut > applied)
+        {
+            return Err(ReaderError::IncompleteSnapshot);
+        }
         match self.progress.confirmed_cut {
             Some(previous) if cut < previous => Err(ReaderError::BadFrame),
             _ => {
                 self.progress.confirmed_cut = Some(cut);
-                self.progress.applied_offset = Some(cut);
                 Ok(())
             }
         }
@@ -234,6 +242,14 @@ impl Reader {
             .and_then(Value::as_str)
             .ok_or(ReaderError::BadFrame)?
             .to_string();
+        self.interrupt();
+        if self
+            .generation
+            .as_ref()
+            .is_some_and(|previous| previous != &generation)
+        {
+            return Err(ReaderError::GenerationChanged);
+        }
         if let Some(expected) = &self.expected_generation {
             if expected != &generation {
                 return Err(ReaderError::GenerationChanged);
