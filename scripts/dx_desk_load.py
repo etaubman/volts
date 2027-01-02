@@ -454,7 +454,7 @@ class Workload:
             tick += 1
             await asyncio.sleep(0.1)
 
-    async def publish(self, lane, ws, count, seed=False):
+    async def publish(self, lane, ws, count, seed=False, probe=None):
         total = self.totals[lane]
         sent_at = {}
         credit = asyncio.Semaphore(4096)
@@ -490,6 +490,8 @@ class Workload:
                 if not seed and n % max(1, min(32, rate // 500)) == 0:
                     wait = (self.start + n * 10**9 // rate - clock()) / 1e9
                     await asyncio.sleep(max(0, wait))
+                    if probe:
+                        probe.wake(n, self.start + n * 10**9 // rate, rate)
                 desk = n % BOOKS
                 seq = n // BOOKS + 1
                 slot = (seq - 1) % SYMBOLS
@@ -497,7 +499,11 @@ class Workload:
                 if not seed:
                     if credit.locked():
                         self.stats[lane + "Backpressure"] += 1
+                        if probe:
+                            probe.blocked(n)
                     await credit.acquire()
+                    if probe:
+                        probe.acquired()
                 data = datum(desk, 0 if seed else seq, slot, clock())
                 if not seed and lane == "fills":
                     data["state"] = ("FILLED", "WORKING", "CANCELLED")[seq % 3]
