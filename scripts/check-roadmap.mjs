@@ -48,6 +48,67 @@ if (!Array.isArray(data.enhancements) || data.enhancements.length !== 36) {
   fail(`expected 36 enhancements, found ${data.enhancements?.length}`);
 }
 
+if (!data.testCoverage?.rows?.length) {
+  fail("testCoverage rows are missing");
+} else {
+  const csv = await readFile(new URL("testing/review-backlog.csv", root), "utf8");
+  const lines = csv.trim().split(/\r?\n/);
+  const header = lines[0].split(",");
+  const statusIdx = header.indexOf("mapping_status");
+  const cadenceIdx = header.indexOf("cadence");
+  if (statusIdx < 0 || cadenceIdx < 0) fail("testing/review-backlog.csv is missing mapping_status or cadence");
+  const parse = (line) => {
+    const cells = [];
+    let cur = "";
+    let quoted = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (quoted) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else if (ch === '"') quoted = false;
+        else cur += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ",") {
+        cells.push(cur);
+        cur = "";
+      } else cur += ch;
+    }
+    cells.push(cur);
+    return cells;
+  };
+  const cases = lines.slice(1).map(parse);
+  const count = (pred) => cases.filter(pred).length;
+  const statuses = ["existing", "partial", "new", "blocked"];
+  const totals = data.testCoverage.totals;
+  if (cases.length !== 200) fail(`expected 200 backlog cases, found ${cases.length}`);
+  if (totals.cases !== cases.length) fail("testCoverage totals.cases does not match the backlog");
+  for (const status of statuses) {
+    const n = count((row) => row[statusIdx] === status);
+    if (totals[status] !== n) fail(`testCoverage totals.${status} is ${totals[status]}, backlog has ${n}`);
+  }
+  const groups = {
+    "All cases": () => true,
+    "PR checks": (row) => row[cadenceIdx] === "PR",
+    "Nightly checks": (row) => row[cadenceIdx] === "Nightly",
+    "Release checks": (row) => row[cadenceIdx] === "Release",
+  };
+  for (const row of data.testCoverage.rows) {
+    const pred = groups[row.name];
+    if (!pred) {
+      fail(`unknown test coverage group ${row.name}`);
+      continue;
+    }
+    const subset = cases.filter(pred);
+    if (row.cases !== subset.length) fail(`${row.name} cases ${row.cases} != ${subset.length}`);
+    for (const status of statuses) {
+      const n = subset.filter((item) => item[statusIdx] === status).length;
+      if (row[status] !== n) fail(`${row.name} ${status} ${row[status]} != ${n}`);
+    }
+  }
+}
+
 const ids = new Set();
 for (const item of data.enhancements ?? []) {
   if (ids.has(item.id)) fail(`duplicate enhancement ${item.id}`);

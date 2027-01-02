@@ -45,6 +45,19 @@ Browse the same roadmap on the [user guide](https://volts.ethantaubman.com/#road
 | Solace PubSub+ · both | Bridges guaranteed queues and persistent topic publishers with explicit settlement. | VOLTS Connect A19 | A19A–A19D | Planned | — |
 | IBM MQ · both | Bridges persistent enterprise queue messages using local MQ units of work. | VOLTS Connect A20 | A20A–A20D | Planned | — |
 
+## Test coverage
+
+Working copy of the review backlog at bed55bb. Each of the 200 cases is mapped to existing tests. Status is existing, partial, new or blocked.
+
+Source: [testing/review-backlog.csv](testing/review-backlog.csv) at revision `bed55bb3c028b20a024fb8aff80fe85509439343`.
+
+| Group | Cases | Existing | Partial | New | Blocked |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All cases | 200 | 9 | 128 | 38 | 25 |
+| PR checks | 98 | 8 | 68 | 22 | 0 |
+| Nightly checks | 78 | 1 | 60 | 16 | 1 |
+| Release checks | 24 | 0 | 0 | 0 | 24 |
+
 ## Execution order
 
 - Desk Performance P00–P02 run first. Tracks A–D then run in parallel.

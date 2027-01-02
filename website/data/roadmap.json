@@ -4,6 +4,55 @@
     "title": "Roadmap",
     "lead": "Planned Desk Performance, Enhancements 05–15 and VOLTS Connect work. Status comes from this file. Measured results stay empty until a sourced number is recorded."
   },
+  "testCoverage": {
+    "revision": "bed55bb3c028b20a024fb8aff80fe85509439343",
+    "source": "testing/review-backlog.csv",
+    "lead": "Working copy of the review backlog at bed55bb. Each of the 200 cases is mapped to existing tests. Status is existing, partial, new or blocked.",
+    "totals": {
+      "cases": 200,
+      "pr": 98,
+      "nightly": 78,
+      "release": 24,
+      "existing": 9,
+      "partial": 128,
+      "new": 38,
+      "blocked": 25
+    },
+    "rows": [
+      {
+        "name": "All cases",
+        "cases": 200,
+        "existing": 9,
+        "partial": 128,
+        "new": 38,
+        "blocked": 25
+      },
+      {
+        "name": "PR checks",
+        "cases": 98,
+        "existing": 8,
+        "partial": 68,
+        "new": 22,
+        "blocked": 0
+      },
+      {
+        "name": "Nightly checks",
+        "cases": 78,
+        "existing": 1,
+        "partial": 60,
+        "new": 16,
+        "blocked": 1
+      },
+      {
+        "name": "Release checks",
+        "cases": 24,
+        "existing": 0,
+        "partial": 0,
+        "new": 0,
+        "blocked": 24
+      }
+    ]
+  },
   "allowedStatuses": [
     "Planned",
     "In progress",

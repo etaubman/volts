@@ -7266,6 +7266,42 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <td data-label="PRs">—</td>
 </tr>
 </tbody></table></div>
+<h2 id="test-coverage">Test coverage<a aria-label="Link to Test coverage" class="anchor" href="#roadmap/test-coverage">#</a></h2>
+<p>Working copy of the review backlog at bed55bb. Each of the 200 cases is mapped to existing tests. Status is existing, partial, new or blocked. Counts come from <a href="https://github.com/etaubman/volts/blob/main/testing/review-backlog.csv">testing/review-backlog.csv</a> at revision <code>bed55bb3c028b20a024fb8aff80fe85509439343</code>.</p>
+<div class="tablewrap stack-rows" tabindex="0"><table class="stack-rows-table" id="roadmap-test-coverage"><thead><tr><th scope="col">Group</th><th scope="col">Cases</th><th scope="col">Existing</th><th scope="col">Partial</th><th scope="col">New</th><th scope="col">Blocked</th></tr></thead><tbody>
+<tr>
+<td data-label="Group">All cases</td>
+<td data-label="Cases">200</td>
+<td data-label="Existing">9</td>
+<td data-label="Partial">128</td>
+<td data-label="New">38</td>
+<td data-label="Blocked">25</td>
+</tr>
+<tr>
+<td data-label="Group">PR checks</td>
+<td data-label="Cases">98</td>
+<td data-label="Existing">8</td>
+<td data-label="Partial">68</td>
+<td data-label="New">22</td>
+<td data-label="Blocked">0</td>
+</tr>
+<tr>
+<td data-label="Group">Nightly checks</td>
+<td data-label="Cases">78</td>
+<td data-label="Existing">1</td>
+<td data-label="Partial">60</td>
+<td data-label="New">16</td>
+<td data-label="Blocked">1</td>
+</tr>
+<tr>
+<td data-label="Group">Release checks</td>
+<td data-label="Cases">24</td>
+<td data-label="Existing">0</td>
+<td data-label="Partial">0</td>
+<td data-label="New">0</td>
+<td data-label="Blocked">24</td>
+</tr>
+</tbody></table></div>
 <h2 id="sequence">Execution order<a aria-label="Link to Execution order" class="anchor" href="#roadmap/sequence">#</a></h2>
 <figure class="roadmap-diagram">
 <svg role="img" aria-labelledby="roadmap-diagram-title roadmap-diagram-desc" viewBox="0 0 920 540" width="920" height="540">
@@ -8936,7 +8972,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </tr>
 </tbody></table></div></div>
 <div class="pager"><a href="#about"><small>← Previous</small>About this guide</a><a href="#home"><small>Next →</small>What is Volts?</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#roadmap/overview">Overview</a><a href="#roadmap/sequence">Execution order</a><a href="#roadmap/supporting">Foundation and integration phases</a><a href="#roadmap/desk-foundation">Desk Performance P00–P02</a><a href="#roadmap/desk-integration">Desk Performance P17–P18</a><a href="#roadmap/perf-baseline">Enhancements 05–15 P19–P20</a><a href="#roadmap/perf-integration">Enhancements 05–15 P54–P56</a><a href="#roadmap/details">Enhancement details</a><a href="#roadmap/desk-1">Multi-topic publish batching</a><a href="#roadmap/desk-2">Event-driven live subscriptions</a><a href="#roadmap/desk-3">Pre-serialization conflation with viewport batches</a><a href="#roadmap/desk-4">Shared live queries</a><a href="#roadmap/e05">SBE and pluggable codecs</a><a href="#roadmap/e06">Partitioning and core affinity</a><a href="#roadmap/e07">Shared memory and Aeron IPC</a><a href="#roadmap/e08">Columnar state</a><a href="#roadmap/e09">Zero-copy message lifecycle</a><a href="#roadmap/e10">Incremental views</a><a href="#roadmap/e11">Adaptive WAL group commit</a><a href="#roadmap/e12">SIMD filtering</a><a href="#roadmap/e13">Native framed TCP</a><a href="#roadmap/e14">Adaptive batching and backpressure</a><a href="#roadmap/e15">Hardware-aware profiles</a><a href="#roadmap/connect-platform">VOLTS Connect platform</a><a href="#roadmap/a01">Apache Kafka · both</a><a href="#roadmap/a02">Aeron and SBE · both</a><a href="#roadmap/a03">Apache Flink · both</a><a href="#roadmap/a04">PostgreSQL CDC via Debezium · in</a><a href="#roadmap/a05">FIX drop copy · in</a><a href="#roadmap/a06">ClickHouse · out</a><a href="#roadmap/a07">Redis and Redis Streams · both</a><a href="#roadmap/a08">NATS and JetStream · both</a><a href="#roadmap/a09">Apache Arrow Flight · both</a><a href="#roadmap/a10">Parquet and Amazon S3 · both</a><a href="#roadmap/a11">REST and webhooks · both</a><a href="#roadmap/a12">MQTT · both</a><a href="#roadmap/a13">RabbitMQ and AMQP · both</a><a href="#roadmap/a14">kdb+ and q IPC · both</a><a href="#roadmap/a15">AWS Kinesis Data Streams · both</a><a href="#roadmap/a16">Azure Event Hubs · both</a><a href="#roadmap/a17">Snowflake · out</a><a href="#roadmap/a18">QuestDB · out</a><a href="#roadmap/a19">Solace PubSub+ · both</a><a href="#roadmap/a20">IBM MQ · both</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#roadmap/overview">Overview</a><a href="#roadmap/test-coverage">Test coverage</a><a href="#roadmap/sequence">Execution order</a><a href="#roadmap/supporting">Foundation and integration phases</a><a href="#roadmap/desk-foundation">Desk Performance P00–P02</a><a href="#roadmap/desk-integration">Desk Performance P17–P18</a><a href="#roadmap/perf-baseline">Enhancements 05–15 P19–P20</a><a href="#roadmap/perf-integration">Enhancements 05–15 P54–P56</a><a href="#roadmap/details">Enhancement details</a><a href="#roadmap/desk-1">Multi-topic publish batching</a><a href="#roadmap/desk-2">Event-driven live subscriptions</a><a href="#roadmap/desk-3">Pre-serialization conflation with viewport batches</a><a href="#roadmap/desk-4">Shared live queries</a><a href="#roadmap/e05">SBE and pluggable codecs</a><a href="#roadmap/e06">Partitioning and core affinity</a><a href="#roadmap/e07">Shared memory and Aeron IPC</a><a href="#roadmap/e08">Columnar state</a><a href="#roadmap/e09">Zero-copy message lifecycle</a><a href="#roadmap/e10">Incremental views</a><a href="#roadmap/e11">Adaptive WAL group commit</a><a href="#roadmap/e12">SIMD filtering</a><a href="#roadmap/e13">Native framed TCP</a><a href="#roadmap/e14">Adaptive batching and backpressure</a><a href="#roadmap/e15">Hardware-aware profiles</a><a href="#roadmap/connect-platform">VOLTS Connect platform</a><a href="#roadmap/a01">Apache Kafka · both</a><a href="#roadmap/a02">Aeron and SBE · both</a><a href="#roadmap/a03">Apache Flink · both</a><a href="#roadmap/a04">PostgreSQL CDC via Debezium · in</a><a href="#roadmap/a05">FIX drop copy · in</a><a href="#roadmap/a06">ClickHouse · out</a><a href="#roadmap/a07">Redis and Redis Streams · both</a><a href="#roadmap/a08">NATS and JetStream · both</a><a href="#roadmap/a09">Apache Arrow Flight · both</a><a href="#roadmap/a10">Parquet and Amazon S3 · both</a><a href="#roadmap/a11">REST and webhooks · both</a><a href="#roadmap/a12">MQTT · both</a><a href="#roadmap/a13">RabbitMQ and AMQP · both</a><a href="#roadmap/a14">kdb+ and q IPC · both</a><a href="#roadmap/a15">AWS Kinesis Data Streams · both</a><a href="#roadmap/a16">Azure Event Hubs · both</a><a href="#roadmap/a17">Snowflake · out</a><a href="#roadmap/a18">QuestDB · out</a><a href="#roadmap/a19">Solace PubSub+ · both</a><a href="#roadmap/a20">IBM MQ · both</a></aside></section>
 <section class="recovery articlepage" data-key="missing" hidden="" id="page-missing"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started</div>
 <h1 tabindex="-1">This guide address is not in the current chapter list</h1>
