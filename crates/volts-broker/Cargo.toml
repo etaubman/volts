@@ -41,6 +41,8 @@ native-codecs = ["dep:volts-codec"]
 i5-preencode-ungated = []
 # Experiment control: turn off wide-row pre-encoding entirely (merge path only).
 i5-preencode-off = []
+# Release qualification driver only (Q22-05).
+benchmark-idle-tests = []
 
 [dependencies]
 volts-schema = { path = "../volts-schema" }
