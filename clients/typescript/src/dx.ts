@@ -1,6 +1,7 @@
 import { VoltsError, VoltsSession, type SessionOptions } from "./session.js";
 import type { WireMessage } from "./types.js";
 import { VersionedSnapshotEpoch } from "./versioned_reducer.js";
+import { ViewBatchReducer, type ViewBatchBase } from "./view_batch.js";
 
 export interface Position { topic: string; generation: string; partition: "0"; offset: string }
 export interface Row<T> { key: string; version: string; data: Readonly<T>; position: Position }
@@ -641,6 +642,7 @@ export class QueryStore<T> {
   private pending?: { resolve: () => void; reject: (err: Error) => void };
   private detach?: () => void;
   private epoch = 0;
+  private batches?: ViewBatchReducer;
 
   constructor(private readonly client: Client, private readonly topic: string,
               private readonly sid: string, private readonly decode: (raw: unknown) => T) {}
@@ -659,6 +661,7 @@ export class QueryStore<T> {
   private end(state: "stale" | "error" | "closed") {
     this.detach?.();
     this.staging = undefined;
+    this.batches = undefined;
     this.resetCut = undefined;
     this.editing.clear();
     this.pending?.reject(new Error(state));
@@ -721,6 +724,41 @@ export class QueryStore<T> {
       return;
     }
     const snapshot = current.state === "snapshotting" || this.resetCut !== undefined;
+    if (msg.op === "QUERY_DIFF_BATCH") {
+      if (!this.client.supports("dx_view_batch_v1") || current.state !== "live" || this.staging || !current.cut) {
+        throw new Error("Unexpected delivery");
+      }
+      if (!this.batches) {
+        const base: ViewBatchBase = {
+          sid: this.sid,
+          epoch: this.epoch,
+          dseq: String(this.sequence - 1n),
+          queryRevision: current.revision,
+          cut: current.cut,
+          rows: current.rows.map((row) => ({ key: row.key, version: row.version, data: object(row.data) })),
+        };
+        this.batches = new ViewBatchReducer(base, true);
+      }
+      const outcome = this.batches.apply(msg as Record<string, unknown>);
+      if (outcome === "staged") return;
+      if (outcome !== "commit" || this.batches.state !== "live") throw new Error("Invalid view batch");
+      const cut = position(this.topic, msg);
+      const rows = this.batches.rows.map((row) => Object.freeze({
+        key: row.key,
+        version: row.version,
+        data: this.decode(row.data),
+        position: cut,
+      }));
+      this.commit({
+        state: "live",
+        rows: Object.freeze(rows),
+        revision: current.revision,
+        cut,
+        sourceCut: current.sourceCut,
+        windowStatus: current.windowStatus,
+      });
+      return;
+    }
     if (msg.op === "SNAPSHOT_BEGIN" || msg.op === "QUERY_DIFF_BEGIN") {
       if (snapshot !== (msg.op === "SNAPSHOT_BEGIN") || this.staging) throw new Error("Overlapping boundaries");
       this.cut = position(this.topic, msg);
@@ -798,6 +836,7 @@ export class QueryStore<T> {
       const windowStatus = msg.windowStatus === undefined ? undefined : Object.freeze(object(msg.windowStatus));
       this.resetCut = undefined;
       this.recoveryCut = undefined;
+      this.batches = undefined;
       this.commit({ state: "live", rows: Object.freeze(rows), revision: this.revision, cut, sourceCut, windowStatus });
       if (this.revision > current.revision) {
         this.pending?.resolve();

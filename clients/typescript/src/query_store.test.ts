@@ -189,6 +189,31 @@ test("a budget reset stages a new epoch and resolves the edit only after its sna
   await store.close();
 });
 
+test("a negotiated QUERY_DIFF_BATCH publishes only after the last part", async () => {
+  const {store, initial, send} = await fixture();
+  initial();
+  const previous = store.read();
+  const cut = {offset: "3", topic: "orders", partition: "0", generation: "g"};
+  const common = {
+    op: "QUERY_DIFF_BATCH",
+    queryRevision: 1,
+    fromRevision: 1,
+    toRevision: 1,
+    baseOffset: "2",
+    cut,
+    sourceCut: [cut],
+    group: "4",
+    parts: 2,
+    count: 2,
+  };
+  send({...common, dseq: "4", part: 0, removes: [{key: "A", reason: "WINDOW_EXIT", version: "3"}], upserts: [], moves: []});
+  assert.equal(store.read(), previous);
+  send({...common, dseq: "5", part: 1, removes: [], upserts: [{key: "C", rank: 1, version: "3", data: {qty: 2}}], moves: [["B", 0]]});
+  assert.equal(store.read().state, "live");
+  assert.deepEqual(store.read().rows.map((row) => row.key), ["B", "C"]);
+  await store.close();
+});
+
 test("a reset gap discards both the obsolete image and the incomplete replacement", async () => {
   const {store,initial,frame,send,ack} = await fixture();
   initial();
