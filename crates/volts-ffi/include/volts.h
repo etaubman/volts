@@ -42,6 +42,9 @@ volts_session *volts_session_open(const char *url, const char *token, uint32_t t
 
 /** Offer dx_read_v1 and dx_query_v1. Existing open keeps its original HELLO. */
 volts_session *volts_session_open_dx(const char *url, const char *token, uint32_t timeout_ms);
+/** Require changefeed v1. On HELLO refusal volts_last_error holds the JSON
+ * ERROR frame. Other failures return a diagnostic string. */
+volts_session *volts_session_open_streams(const char *url, const char *token, uint32_t timeout_ms);
 /** 1 for confirmed version 1, 0 when unsupported, -1 on local error. */
 int32_t volts_session_supports(const volts_session *session, const char *name);
 /** Queue GET. Read the matching rid with volts_session_next, including ERROR. */

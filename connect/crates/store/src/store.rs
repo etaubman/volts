@@ -85,6 +85,13 @@ impl Store {
             "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema', '1')",
             [],
         )?;
+        // A store may be reopened after remote acceptance but before local
+        // settlement. Remember the recovery boundary without changing the
+        // on-disk schema. New admissions cannot erase this barrier.
+        conn.execute_batch("CREATE TEMP TABLE recovery AS
+            SELECT route_id, source_generation, lane_id, admitted_ordinal AS through
+            FROM lane WHERE admitted_ordinal > safe_ordinal;
+            CREATE UNIQUE INDEX temp.recovery_lane ON recovery(route_id,source_generation,lane_id);")?;
         let store = Self {
             path,
             conn,
@@ -109,22 +116,30 @@ impl Store {
     }
 
     pub fn acquire_lease(&self, route_id: &str, epoch: i64) -> Result<(), StoreError> {
-        let current: i64 = self.conn.query_row(
-            "SELECT owner_epoch FROM route WHERE route_id = ?1",
-            params![route_id],
-            |row| row.get(0),
-        )?;
+        let tx = self.conn.unchecked_transaction()?;
+        let current = self.owner_epoch(route_id)?;
         if epoch < current {
             return Err(StoreError::Fenced);
         }
-        self.conn.execute(
+        tx.execute(
             "UPDATE route SET owner_epoch = ?1, lease_status = 'held' WHERE route_id = ?2",
             params![epoch, route_id],
         )?;
+        if epoch > current {
+            tx.execute(
+                "INSERT OR REPLACE INTO recovery
+                SELECT route_id,source_generation,lane_id,admitted_ordinal FROM lane
+                WHERE route_id=?1 AND admitted_ordinal>safe_ordinal",
+                [route_id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
     pub fn admit(&mut self, request: &AdmitRequest) -> Result<i64, StoreError> {
+        // Keep the lease read and mutation in one SQLite snapshot.
+        let tx = self.conn.unchecked_transaction()?;
         self.ensure_owner(&request.route_id, request.epoch)?;
         self.ensure_quota(request.mapped_bytes.len() as u64)?;
         if self.options.crash_at == Some(CrashPoint::BeforeT1) {
@@ -137,7 +152,6 @@ impl Store {
             return Ok(existing.0);
         }
 
-        let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT OR IGNORE INTO lane(route_id, source_generation, lane_id, assignment_epoch, admitted_ordinal, safe_ordinal, safe_token, source_confirmed, oldest_open)
              VALUES (?1, ?2, ?3, ?4, 0, 0, '', '', NULL)",
@@ -222,11 +236,26 @@ impl Store {
         ordinal: i64,
         epoch: i64,
     ) -> Result<(), StoreError> {
+        // Keep the lease read and mutation in one SQLite snapshot.
+        let tx = self.conn.unchecked_transaction()?;
         self.ensure_owner(route_id, epoch)?;
-        self.conn.execute(
+        // F06 has no persisted key column. Fence the whole lane while
+        // an earlier recovered intent still lacks a terminal outcome.
+        let blocked:bool=tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM recovery JOIN lane USING(route_id,source_generation,lane_id)
+             WHERE route_id=?1 AND source_generation=?2 AND lane_id=?3
+             AND safe_ordinal < through AND safe_ordinal+1 < ?4)",
+             params![route_id,generation,lane_id,ordinal],|r|r.get(0))?;
+        if blocked {
+            return Err(StoreError::Message(
+                "reconcile earlier intent before send".into(),
+            ));
+        }
+        tx.execute(
             "UPDATE event SET state = 'sent' WHERE route_id = ?1 AND source_generation = ?2 AND lane_id = ?3 AND ordinal = ?4 AND state = 'prepared'",
             params![route_id, generation, lane_id, ordinal],
         )?;
+        tx.commit()?;
         if self.options.crash_at == Some(CrashPoint::AfterSend) {
             return Err(StoreError::Crash(CrashPoint::AfterSend));
         }
@@ -244,8 +273,9 @@ impl Store {
             receipt,
             epoch,
         } = settle;
+        // Keep the lease read and mutation in one SQLite snapshot.
+        let tx = self.conn.unchecked_transaction()?;
         self.ensure_owner(route_id, epoch)?;
-        let tx = self.conn.transaction()?;
         tx.execute(
             "UPDATE leg SET status = 'succeeded', external_receipt = ?1
              WHERE route_id = ?2 AND source_generation = ?3 AND lane_id = ?4 AND ordinal = ?5 AND destination = ?6 AND leg_index = ?7",
@@ -286,6 +316,8 @@ impl Store {
         token: &str,
         epoch: i64,
     ) -> Result<(), StoreError> {
+        // Keep the lease read and mutation in one SQLite snapshot.
+        let tx = self.conn.unchecked_transaction()?;
         self.ensure_owner(route_id, epoch)?;
         let safe: i64 = self.conn.query_row(
             "SELECT safe_ordinal FROM lane WHERE route_id = ?1 AND source_generation = ?2 AND lane_id = ?3",
@@ -296,6 +328,7 @@ impl Store {
             "UPDATE lane SET source_confirmed = ?1, safe_token = ?1 WHERE route_id = ?2 AND source_generation = ?3 AND lane_id = ?4 AND safe_ordinal = ?5",
             params![token, route_id, generation, lane_id, safe],
         )?;
+        tx.commit()?;
         if self.options.crash_at == Some(CrashPoint::AfterT3) {
             return Err(StoreError::Crash(CrashPoint::AfterT3));
         }

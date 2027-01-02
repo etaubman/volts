@@ -1,5 +1,7 @@
 # Client capability matrix
 
+The [live JSON matrix](SDK_CONFORMANCE.md) tracks current shared evidence, including Go and React. The original binding grid below describes the earlier APIs.
+
 Volts has eight language bindings. The grid covers the original `flux.json.v1` sessions. The [application client guide](developer-experience.md) covers negotiated operations and the [live tests](../scripts/test-dx.py) exercise each binding against a broker.
 
 For runnable programs per language, see [Examples by language](../examples/README.md).

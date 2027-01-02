@@ -6,6 +6,9 @@ license.workspace = true
 description = "R2 durable journal, checkpoints, recovery, replay, and queues"
 publish = false
 
+[features]
+route-counters = []
+
 [lib]
 path = "src/lib.rs"
 
