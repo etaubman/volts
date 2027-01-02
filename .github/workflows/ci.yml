@@ -212,7 +212,12 @@ jobs:
   rust-test:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
+    # Concurrent checkouts on one Linux host share loopback. A workspace
+    # test must never publish to another job's broker.
     runs-on: ubuntu-latest
+    env:
+      # Leave room for the workspace binaries while retaining test assertions.
+      CARGO_PROFILE_TEST_DEBUG: '0'
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
