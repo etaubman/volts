@@ -48,7 +48,8 @@ impl Broker {
             .arg(data_dir)
             .args(extra)
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
+            .env("TOKIO_WORKER_THREADS", "2")
             .spawn()
             .expect("spawn broker");
         let mut broker = Self {
@@ -271,7 +272,10 @@ const SYNC: [&str; 3] = [
 
 #[test]
 fn sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let primary = Broker::spawn(pdir.path(), &SYNC);
     rt.block_on(async {
@@ -322,7 +326,10 @@ fn sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica(
 
 #[test]
 fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restart() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let primary = Broker::spawn(pdir.path(), &[]);
     let follow = ["--replicate-from".to_string(), primary.admin_ws()];
@@ -366,7 +373,10 @@ fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restar
 
 #[test]
 fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
     let primary = Broker::spawn(pdir.path(), &[]);
     let mark = rt.block_on(async {
