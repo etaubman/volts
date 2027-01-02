@@ -3034,7 +3034,7 @@ Public items extracted from source. Each entry lists owner, signature, parameter
 
 Maintainer generation commands are in [About this guide](https://volts.ethantaubman.com/#about) and `docs/website.md`.
 
-**565** public items documented. Evidence: **0** live, **86** compiled, **215** parsed, **4** symbol-only, **260** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
+**566** public items documented. Evidence: **0** live, **86** compiled, **216** parsed, **4** symbol-only, **260** linked, **0** untested. Parsing JSON or matching a source file is not a behavior check.
 
 The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See `website/data/wire-registry.json`.
 
@@ -3058,9 +3058,9 @@ Counts come from `website/data/api-inventory.json` and `website/data/api-example
 | [Negotiated capabilities](https://volts.ethantaubman.com/#wire) | 18 | 0 | 18 | 0 | 0 |
 | [HTTP endpoints](https://volts.ethantaubman.com/#http) | 38 | 0 | 38 | 0 | 0 |
 | [Binary frames](https://volts.ethantaubman.com/#binary) | 5 | 0 | 0 | 5 | 0 |
-| [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 46 | 0 | 46 | 0 | 0 |
+| [CLI and configuration](https://volts.ethantaubman.com/#configuration) | 47 | 0 | 47 | 0 | 0 |
 | [Error codes](https://volts.ethantaubman.com/#errors) | 24 | 0 | 24 | 0 | 0 |
-| Total | 565 | 86 | 215 | 260 | 4 |
+| Total | 566 | 86 | 216 | 260 | 4 |
 
 ## Broker CLI flags[#](https://volts.ethantaubman.com/#api/api-cli-flag)
 
@@ -3582,6 +3582,29 @@ Example
 
 ```
 cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-view-batches
+```
+
+`--dx-replaceable-topic`
+
+**Signature.** `--dx-replaceable-topic `
+
+**Parameters.**
+
+| Parameter | Name | Notes |
+| --- | --- | --- |
+| flag | `--dx-replaceable-topic` | Requires a value |
+| docs | `—` | Approve one topic for latest-state delivery. Repeat for each topic. Empty means none. |
+
+**Returns.** Process starts with this setting, or exits if validation fails.
+
+**Errors.** Invalid values fail startup or the command.
+
+**Evidence.** parsed
+
+Example
+
+```
+cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-view-batches --dx-replaceable-topic orders
 ```
 
 `--dx-share-plans`

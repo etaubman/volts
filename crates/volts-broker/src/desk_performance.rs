@@ -65,7 +65,7 @@ impl DeskPerformanceConfig {
             "fallback": {
                 "multiTopicPublish": if self.multi_topic_publish { "idle-until-negotiated-request" } else { "serial-default" },
                 "dxCommitWake": if self.dx_commit_wake { "event-driven" } else { "20ms-poll" },
-                "dxViewBatches": if self.dx_view_batches { "exact-until-later-phase" } else { "exact-default" },
+                "dxViewBatches": if self.dx_view_batches { "latest-on-opt-in" } else { "exact-default" },
                 "dxSharePlans": if self.dx_plan_shadow && self.dx_share_plans {
                     "shadow-registry"
                 } else if self.dx_share_plans {
@@ -95,7 +95,7 @@ impl DeskPerformanceConfig {
     }
 }
 
-/// Session-local negotiation result. This revision never advertises a new mode.
+/// Session-local negotiation result. Multi-topic publish stays unadvertised.
 #[derive(Clone, Debug, Default)]
 pub struct DeskNegotiation {
     pub multi_topic: bool,
@@ -112,9 +112,8 @@ impl DeskNegotiation {
         config: &DeskPerformanceConfig,
         root: bool,
     ) {
-        // Advertise a capability only after that mode works. View batches stay
-        // unimplemented in this revision.
-        let _ = root;
+        // Advertise a capability only after that mode works. Switches may be on
+        // for diagnostics, but WELCOME must not list an unimplemented mode.
         let wants = |name: &str| offers.iter().any(|offer| offer == name);
         if config.multi_topic_publish && wants(MULTI_TOPIC) {
             self.multi_topic = true;
@@ -127,6 +126,24 @@ impl DeskNegotiation {
             self.multi_topic = false;
         }
         self.view_batch = false;
+        if root
+            && config.dx_view_batches
+            && config.dx_commit_wake
+            && wants("dx_extensions_v1")
+            && wants("dx_live_query_v1")
+            && wants(VIEW_BATCH)
+        {
+            self.view_batch = true;
+            versions[VIEW_BATCH] = json!({
+                "version": 1,
+                "requires": ["dx_extensions_v1", "dx_live_query_v1"],
+                "periodsMs": VIEW_BATCH_PERIODS_MS,
+                "defaultPeriodMs": VIEW_BATCH_DEFAULT_PERIOD_MS,
+                "maxParts": VIEW_BATCH_MAX_PARTS,
+                "maxGroupBytes": VIEW_BATCH_MAX_GROUP_BYTES,
+                "maxChangedKeys": VIEW_BATCH_MAX_CHANGED_KEYS,
+            });
+        }
     }
 }
 
@@ -206,6 +223,13 @@ pub fn reject_new_mode(
                 ));
             }
         }
+        if !config.dx_view_batches || !config.dx_commit_wake {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "latest-state delivery is not enabled",
+            ));
+        }
         let topic = req.get("topic").and_then(Value::as_str).unwrap_or("");
         if !topic_approved(config, topic) {
             return Some(error(
@@ -214,13 +238,10 @@ pub fn reject_new_mode(
                 "topic is not approved for latest-state delivery",
             ));
         }
-        return Some(error(
-            rid,
-            "UNSUPPORTED",
-            "latest-state delivery is negotiated but not active in this revision",
-        ));
+        None
+    } else {
+        None
     }
-    None
 }
 
 fn error(rid: &str, code: &str, message: &str) -> Value {
@@ -462,6 +483,8 @@ mod tests {
             ..DeskNegotiation::default()
         };
         let config = DeskPerformanceConfig {
+            dx_commit_wake: true,
+            dx_view_batches: true,
             replaceable_topics: vec!["book0".into()],
             ..DeskPerformanceConfig::default()
         };
@@ -482,14 +505,11 @@ mod tests {
             "op":"SUBSCRIBE_QUERY","rid":"q","topic":"book0",
             "delivery":"latest","scope":"replaceable_state","periodMs":250
         });
-        assert_eq!(
-            reject_new_mode(&approved, &negotiated, &config).unwrap()["code"],
-            "UNSUPPORTED"
-        );
+        assert!(reject_new_mode(&approved, &negotiated, &config).is_none());
     }
 
     #[test]
-    fn enabled_switches_do_not_advertise_unimplemented_capabilities() {
+    fn enabled_switches_advertise_view_batch_only_after_live_conflation() {
         let mut negotiated = DeskNegotiation::default();
         let mut versions = json!({});
         let config = DeskPerformanceConfig {
@@ -503,6 +523,7 @@ mod tests {
         negotiated.offer(
             &[
                 "dx_extensions_v1".into(),
+                "dx_live_query_v1".into(),
                 MULTI_TOPIC.into(),
                 VIEW_BATCH.into(),
             ],
@@ -511,9 +532,9 @@ mod tests {
             true,
         );
         assert!(negotiated.multi_topic);
-        assert!(!negotiated.view_batch);
+        assert!(negotiated.view_batch);
         assert_eq!(versions[MULTI_TOPIC]["version"], 1);
-        assert!(versions.get(VIEW_BATCH).is_none());
+        assert_eq!(versions[VIEW_BATCH]["version"], 1);
     }
 
     #[test]

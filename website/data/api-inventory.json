@@ -23,7 +23,7 @@
     ]
   },
   "counts": {
-    "cli-flag": 39,
+    "cli-flag": 40,
     "error-code": 24,
     "sdk-method": 201,
     "sdk-type": 39,
@@ -264,6 +264,16 @@
       "default": null,
       "takesValue": false,
       "docs": "Reserve latest-state viewport batches. Requires --dx-commit-wake. Off by default. Does not advertise the capability until the mode works.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.dx_replaceable_topic",
+      "kind": "cli-flag",
+      "name": "--dx-replaceable-topic",
+      "field": "dx_replaceable_topic",
+      "default": null,
+      "takesValue": true,
+      "docs": "Approve one topic for latest-state delivery. Repeat for each topic. Empty means none.",
       "binary": "volts-broker"
     },
     {

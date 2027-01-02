@@ -126,7 +126,7 @@ async fn default_and_enabled_idle_sessions_keep_legacy_publish() {
         welcome["extensions"]["dx_multi_topic_publish_v1"]["version"],
         1
     );
-    assert!(welcome["extensions"].get("dx_view_batch_v1").is_none());
+    assert_eq!(welcome["extensions"]["dx_view_batch_v1"]["version"], 1);
     let ack = call(
         &mut idle,
         json!({"op":"PUBLISH","rid":"p2","topic":"events","key":"B","data":{"qty":2}}),
@@ -204,17 +204,16 @@ async fn enabled_switches_advertise_no_new_desk_capability() {
     .await;
     let extensions = welcome["extensions"].as_object().expect("extensions");
     assert_eq!(extensions["dx_multi_topic_publish_v1"]["version"], 1);
-    for name in [
-        "dx_view_batch_v1",
-        "dx_commit_wake",
-        "dx_share_plans",
-        "dx_plan_shadow",
-    ] {
+    for name in ["dx_commit_wake", "dx_share_plans", "dx_plan_shadow"] {
         assert!(
             !extensions.contains_key(name),
             "unimplemented capability {name} was advertised: {welcome}"
         );
     }
+    assert_eq!(
+        welcome["extensions"]["dx_view_batch_v1"]["version"], 1,
+        "{welcome}"
+    );
 }
 
 #[tokio::test]

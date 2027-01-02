@@ -100,6 +100,9 @@ struct Cli {
     /// Reserve latest-state viewport batches. Requires --dx-commit-wake. Off by default. Does not advertise the capability until the mode works.
     #[arg(long)]
     dx_view_batches: bool,
+    /// Approve one topic for latest-state delivery. Repeat for each topic. Empty means none.
+    #[arg(long = "dx-replaceable-topic", value_name = "TOPIC")]
+    dx_replaceable_topic: Vec<String>,
     /// Reserve shared live query plans. Requires --dx-commit-wake. Off by default. Does not advertise sharing until the mode works.
     #[arg(long)]
     dx_share_plans: bool,
@@ -311,6 +314,7 @@ async fn main() -> anyhow::Result<()> {
     config.desk_performance.multi_topic_publish = cli.multi_topic_publish;
     config.desk_performance.dx_commit_wake = cli.dx_commit_wake;
     config.desk_performance.dx_view_batches = cli.dx_view_batches;
+    config.desk_performance.replaceable_topics = cli.dx_replaceable_topic;
     config.desk_performance.dx_share_plans = cli.dx_share_plans;
     config.desk_performance.dx_plan_shadow = cli.dx_plan_shadow;
     config.codec_registry = cli.codec_registry;

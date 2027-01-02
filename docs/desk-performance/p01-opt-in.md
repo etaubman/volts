@@ -1,6 +1,6 @@
 # P01 opt-in behavior and observability
 
-Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision does not advertise a new Desk Performance capability, even when its switch is on. A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames. P10 withholds `dx_view_batch_v1` until the batch sender and a real client agree.
+Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. A capability is advertised only after that mode is implemented and passing its acceptance tests. P11 advertises `dx_view_batch_v1` when `--dx-view-batches` and `--dx-commit-wake` are on and the client offers the capability. Exact subscriptions stay unchanged.
 
 ## Flag validation
 
@@ -8,7 +8,7 @@ Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.
 | --- | --- | --- | --- |
 | `--multi-topic-publish` | off | none | Serial publish runs stay in force. |
 | `--dx-commit-wake` | off | none | DX streams keep the 20 ms poll. When on, P08 drains eligible query and changefeed workers from the complete-cut signal. |
-| `--dx-view-batches` | off | `--dx-commit-wake` | Exact query delivery stays in force. |
+| `--dx-view-batches` | off | `--dx-commit-wake` | Exact query delivery stays in force. When on, opted-in latest-state queries conflate at the advertised period. |
 | `--dx-share-plans` | off | `--dx-commit-wake` | Each live query keeps a private evaluator. Shared delivery stays off until a later phase. |
 | `--dx-plan-shadow` | off | `--dx-share-plans` | When both switches are on, P14 records shadow registry attaches. Private output stays authoritative. See [P14](p14-shared-plans.md). |
 
@@ -24,6 +24,7 @@ Declared capability is separate from per-request activation. P04 advertises `dx_
 | new capability without `dx_extensions_v1` | no `extensions` object; legacy echo is not proof |
 | echo only | same as root missing |
 | root plus `dx_multi_topic_publish_v1`, switch on | positive `extensions` entry, version 1 |
+| root plus `dx_view_batch_v1`, switch on with commit wake | positive `extensions` entry, version 1 |
 | root plus another new capability name, switch on | new capability omitted; mode is not implemented |
 | unknown version | omitted from `extensions` |
 | declined offer | omitted from `extensions` |

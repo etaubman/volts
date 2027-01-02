@@ -86,6 +86,7 @@ export const CLI_FLAGS = {
   "--multi-topic-publish": "--multi-topic-publish",
   "--dx-commit-wake": "--dx-commit-wake",
   "--dx-view-batches": "--dx-commit-wake --dx-view-batches",
+  "--dx-replaceable-topic": "--dx-commit-wake --dx-view-batches --dx-replaceable-topic orders",
   "--dx-share-plans": "--dx-commit-wake --dx-share-plans",
   "--dx-plan-shadow": "--dx-commit-wake --dx-share-plans --dx-plan-shadow",
   "--work-queues": "--work-queues ./queues.json --auth-file ./auth.json --data-dir ./volts-data",

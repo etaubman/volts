@@ -370,6 +370,9 @@ impl Session {
             wake_mode: false,
             queued_bytes,
             fairness: self.state.desk_performance.dx_commit_wake,
+            latest: None,
+            latest_origin: tokio::time::Instant::now(),
+            latest_emitted: 0,
         };
         let task = tokio::spawn(async move {
             if let Err(reason) = stream.run(req.clone(), commands).await {
@@ -428,6 +431,9 @@ struct Stream {
     wake_mode: bool,
     queued_bytes: Arc<AtomicUsize>,
     fairness: bool,
+    latest: Option<crate::view_batch::LiveLatest>,
+    latest_origin: tokio::time::Instant,
+    latest_emitted: u64,
 }
 
 struct ShadowAttach {
@@ -917,7 +923,18 @@ impl Stream {
             ])
             .to_string(),
         ));
+        if req["op"] == "SUBSCRIBE_QUERY" && req["delivery"] == "latest" {
+            let period = crate::view_batch::requested_period(&req);
+            let phase = crate::view_batch::phase_for(&self.sid, period);
+            self.latest = Some(crate::view_batch::LiveLatest::new(period, phase));
+            self.latest_origin = tokio::time::Instant::now();
+        }
         let mut accepted = json!({"op":"ACCEPTED","sid":self.sid,"rid":req["rid"],"epoch":self.epoch,"queryRevision":1,"planHash":hash,"sourceCut":self.cuts()});
+        if let Some(latest) = &self.latest {
+            accepted["delivery"] = json!("latest");
+            accepted["scope"] = json!("replaceable_state");
+            accepted["periodMs"] = json!(latest.period_ms);
+        }
         if let Some((previous, offset)) = checkpoint {
             // No retained view is identified by a position alone. Always rebuild
             // the authorized projection, even when the offset equals the head.
@@ -952,6 +969,7 @@ impl Stream {
             self.append_snapshot(&mut frames);
         }
         self.send(frames, false).await?;
+        self.latest_emitted = self.offset;
         if self.wake_mode {
             self.run_wake(&mut plan, is_feed, aggregate, &mut edits)
                 .await
@@ -982,7 +1000,10 @@ impl Stream {
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _=clock.tick()=>self.advance(plan,is_feed).await?,
+                _=clock.tick()=>{
+                    self.advance(plan,is_feed).await?;
+                    self.flush_latest_if_due(plan).await?;
+                }
                 command=edits.recv()=>{
                     if command.is_none() {
                         return Ok(());
@@ -1012,15 +1033,19 @@ impl Stream {
             if self.behind().await? {
                 continue;
             }
+            self.flush_latest_if_due(plan).await?;
             enum WakeEvent {
                 Head(Result<crate::commit_signal::CommitHead, crate::commit_signal::CommitHead>),
                 Edit(Option<Value>),
+                Deadline,
             }
+            let wait = self.latest_wait();
             let event = {
                 let rx = self.wake.as_mut().ok_or(GAP)?;
                 tokio::select! {
                     changed = rx.changed() => WakeEvent::Head(changed),
                     command = edits.recv() => WakeEvent::Edit(command),
+                    _ = tokio::time::sleep(wait) => WakeEvent::Deadline,
                 }
             };
             match event {
@@ -1035,6 +1060,9 @@ impl Stream {
                         return Ok(());
                     }
                     self.handle_edit(command, plan, is_feed, aggregate).await?;
+                }
+                WakeEvent::Deadline => {
+                    self.flush_latest_if_due(plan).await?;
                 }
             }
         }
@@ -1084,6 +1112,9 @@ impl Stream {
             return Ok(());
         }
         let rid = command["rid"].as_str().ok_or(BAD)?;
+        if self.latest.is_some() {
+            self.flush_latest(plan, true).await?;
+        }
         if let Err(code) = self.modify(&command, plan).await {
             self.send(vec![error(rid, code)], false).await?;
             if !matches!(code, BAD | CONFLICT | "NOT_ENTITLED") {
@@ -1091,6 +1122,167 @@ impl Stream {
             }
         }
         Ok(())
+    }
+
+    fn latest_now_ms(&self) -> u64 {
+        self.latest_origin.elapsed().as_millis() as u64
+    }
+
+    fn latest_wait(&self) -> Duration {
+        let Some(latest) = &self.latest else {
+            return Duration::from_secs(3600);
+        };
+        let Some(deadline) = latest.deadline_ms() else {
+            return Duration::from_secs(3600);
+        };
+        let now = self.latest_now_ms();
+        Duration::from_millis(deadline.saturating_sub(now).max(1))
+    }
+
+    fn latest_is_fence(&self, plan: &Bound, key: &str, after: Option<&Value>) -> bool {
+        match after {
+            None => true,
+            Some(data) => {
+                let was = self
+                    .images
+                    .get(key)
+                    .is_some_and(|(row, _)| plan.matches(&row.data));
+                let now = plan.matches(data);
+                (was && !now) || crate::wire_conflation::body_indicates_critical(&data.to_string())
+            }
+        }
+    }
+
+    fn latest_event_is_fence(&self, plan: &Bound, key: &str, before: Option<&Row>) -> bool {
+        let after = self.images.get(key).map(|(row, _)| row);
+        match (before, after) {
+            (_, None) => true,
+            (Some(old), Some(row)) => {
+                (plan.matches(&old.data) && !plan.matches(&row.data))
+                    || crate::wire_conflation::body_indicates_critical(&row.data.to_string())
+            }
+            (None, Some(row)) => {
+                crate::wire_conflation::body_indicates_critical(&row.data.to_string())
+            }
+        }
+    }
+
+    async fn flush_latest_if_due(&mut self, plan: &Bound) -> Result<(), Fault> {
+        if self
+            .latest
+            .as_ref()
+            .is_some_and(|latest| latest.due(self.latest_now_ms()))
+        {
+            self.flush_latest(plan, false).await?;
+        }
+        Ok(())
+    }
+
+    async fn flush_latest(&mut self, plan: &Bound, force: bool) -> Result<(), Fault> {
+        if self.latest.is_none() {
+            return Ok(());
+        }
+        let rows = self.visible_rows(plan)?;
+        if !force && rows == self.visible {
+            if let Some(latest) = self.latest.as_mut() {
+                latest.mark_flushed(rows.len());
+            }
+            return Ok(());
+        }
+        if rows == self.visible && force {
+            if let Some(latest) = self.latest.as_mut() {
+                latest.mark_flushed(rows.len());
+            }
+            return Ok(());
+        }
+        let frames = self.encode_latest_diff(plan, &rows)?;
+        if let Some(latest) = self.latest.as_mut() {
+            latest.mark_flushed(rows.len());
+        }
+        self.visible = rows;
+        if !frames.is_empty() {
+            self.send(frames, false).await?;
+        }
+        Ok(())
+    }
+
+    fn encode_latest_diff(&mut self, plan: &Bound, rows: &[Value]) -> Result<Vec<Value>, Fault> {
+        let old = self.visible.clone();
+        let previous: HashMap<_, _> = old
+            .iter()
+            .enumerate()
+            .map(|(rank, row)| (row["key"].as_str().unwrap_or(""), (rank, row)))
+            .collect();
+        let keys: HashSet<_> = rows.iter().filter_map(|row| row["key"].as_str()).collect();
+        let mut removes = Vec::new();
+        for row in &old {
+            let key = row["key"].as_str().unwrap_or("");
+            if !keys.contains(key) {
+                let reason = match self.images.get(key) {
+                    None => "DELETE",
+                    Some((row, _)) if !plan.matches(&row.data) => "FILTER_EXIT",
+                    Some(_) => "WINDOW_EXIT",
+                };
+                removes.push((key.to_string(), reason.to_string(), self.offset));
+            }
+        }
+        let mut upserts = Vec::new();
+        let mut moves = Vec::new();
+        for (rank, row) in rows.iter().enumerate() {
+            let key = row["key"].as_str().unwrap_or("");
+            match previous.get(key) {
+                None => upserts.push((
+                    key.to_string(),
+                    rank,
+                    row["version"]
+                        .as_str()
+                        .and_then(|text| text.parse().ok())
+                        .or_else(|| row["version"].as_u64())
+                        .unwrap_or(self.offset),
+                    row.get("data").cloned().unwrap_or_else(|| row.clone()),
+                )),
+                Some((_, previous)) if *previous != row => upserts.push((
+                    key.to_string(),
+                    rank,
+                    row["version"]
+                        .as_str()
+                        .and_then(|text| text.parse().ok())
+                        .or_else(|| row["version"].as_u64())
+                        .unwrap_or(self.offset),
+                    row.get("data").cloned().unwrap_or_else(|| row.clone()),
+                )),
+                Some((old_rank, _)) if *old_rank != rank => moves.push((key.to_string(), rank)),
+                _ => {}
+            }
+        }
+        if removes.is_empty() && upserts.is_empty() && moves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let first = self.seq + 1;
+        let diff = crate::view_batch::WindowDiff {
+            base_offset: self.latest_emitted,
+            cut: self.offset,
+            removes,
+            upserts,
+            moves,
+        };
+        let frames = crate::view_batch::encode_window_group(
+            &crate::view_batch::EncodeRequest {
+                sid: &self.sid,
+                epoch: self.epoch,
+                revision: self.revision,
+                topic: &self.topic,
+                generation: &self.generation,
+                first_dseq: first,
+                frame_limit: DEFAULT_LIMITS.max_frame_bytes,
+            },
+            &diff,
+            rows.len(),
+        )
+        .map_err(|_| "QUERY_BUDGET_EXCEEDED")?;
+        self.seq = first + frames.len() as u64 - 1;
+        self.latest_emitted = self.offset;
+        Ok(frames)
     }
 
     fn append_snapshot(&mut self, frames: &mut Vec<Value>) {
@@ -1154,6 +1346,10 @@ impl Stream {
         self.source = next;
         self.window = window;
         *plan = bound;
+        if let Some(latest) = self.latest.as_mut() {
+            latest.mark_flushed(0);
+        }
+        self.latest_emitted = self.offset;
         let rows = self.visible_rows(plan)?;
         let mut frames = vec![
             json!({"op":"ACK","rid":req["rid"],"sid":self.sid,"epoch":self.epoch,"revision":self.revision,"cut":self.cut()}),
@@ -1263,7 +1459,18 @@ impl Stream {
             }
             // Each negotiated stream owns its image map. Move out the prior
             // row on update and project a before image only when requested.
-            let before = self.install(key.clone(), entry.offset, after)?;
+            let latest_cut = self.latest.is_some()
+                && !feed
+                && self.join.is_none()
+                && self.buckets.is_none()
+                && self.groups.is_none();
+            if latest_cut
+                && self.latest_is_fence(plan, &key, after.as_ref())
+                && self.latest.as_ref().is_some_and(|latest| latest.dirty())
+            {
+                self.flush_latest(plan, true).await?;
+            }
+            let before = self.install(key.clone(), entry.offset, after.clone())?;
             if before
                 .as_ref()
                 .is_some_and(|r| r.version != entry.prev_version)
@@ -1271,6 +1478,25 @@ impl Stream {
                 return Err(GAP);
             }
             self.offset = entry.offset;
+            if latest_cut {
+                if !final_row {
+                    continue;
+                }
+                let fence = self.latest_event_is_fence(plan, &key, before.as_ref());
+                let now = self.latest_now_ms();
+                if let Some(latest) = self.latest.as_mut() {
+                    if fence {
+                        latest.observe_fence();
+                    } else {
+                        latest.observe_quote(now);
+                    }
+                }
+                if fence {
+                    self.flush_latest(plan, true).await?;
+                }
+                tokio::task::yield_now().await;
+                continue;
+            }
             if let Some(join) = &mut self.join {
                 join.left(&key, before.as_ref(), plan, &self.images)?;
                 if !final_row {

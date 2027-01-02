@@ -1,6 +1,6 @@
 <p class="lead">Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and one example.</p>
 <p>Maintainer generation commands are in <a href="#about">About this guide</a> and <code>docs/website.md</code>.</p>
-<p id="api-coverage"><strong>565</strong> public items documented. Evidence: <strong>0</strong> live, <strong>86</strong> compiled, <strong>215</strong> parsed, <strong>4</strong> symbol-only, <strong>260</strong> linked, <strong>0</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
+<p id="api-coverage"><strong>566</strong> public items documented. Evidence: <strong>0</strong> live, <strong>86</strong> compiled, <strong>216</strong> parsed, <strong>4</strong> symbol-only, <strong>260</strong> linked, <strong>0</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
 <p>The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See <code>website/data/wire-registry.json</code>.</p>
 <h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
 <p>Counts come from <code>website/data/api-inventory.json</code> and <code>website/data/api-examples.json</code>.</p>
@@ -19,9 +19,9 @@
 <tr><td><a href="#wire">Negotiated capabilities</a></td><td>18</td><td>0</td><td>18</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#http">HTTP endpoints</a></td><td>38</td><td>0</td><td>38</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#binary">Binary frames</a></td><td>5</td><td>0</td><td>0</td><td>5</td><td>0</td></tr>
-<tr><td><a href="#configuration">CLI and configuration</a></td><td>46</td><td>0</td><td>46</td><td>0</td><td>0</td></tr>
+<tr><td><a href="#configuration">CLI and configuration</a></td><td>47</td><td>0</td><td>47</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#errors">Error codes</a></td><td>24</td><td>0</td><td>24</td><td>0</td><td>0</td></tr>
-<tr><th>Total</th><th>565</th><th>86</th><th>215</th><th>260</th><th>4</th></tr>
+<tr><th>Total</th><th>566</th><th>86</th><th>216</th><th>260</th><th>4</th></tr>
 </tbody></table></div><h2 id="api-cli-flag">Broker CLI flags<a aria-label="Link to Broker CLI flags" class="anchor" href="#api/api-cli-flag">#</a></h2><article class="api-item" id="api-cli-ws_bind" data-api-id="cli.ws_bind">
 <p class="api-name"><code>--ws-bind</code></p>
 <p><strong>Signature.</strong> <code>--ws-bind &lt;value&gt;  default 127.0.0.1:9000</code></p>
@@ -229,6 +229,15 @@
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
 <p><strong>Evidence.</strong> parsed</p>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-view-batches</code></pre></div>
+</article><article class="api-item" id="api-cli-dx_replaceable_topic" data-api-id="cli.dx_replaceable_topic">
+<p class="api-name"><code>--dx-replaceable-topic</code></p>
+<p><strong>Signature.</strong> <code>--dx-replaceable-topic &lt;value&gt;</code></p>
+<p><strong>Parameters.</strong></p>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--dx-replaceable-topic</code></td><td>Requires a value</td></tr><tr><td>docs</td><td><code>—</code></td><td>Approve one topic for latest-state delivery. Repeat for each topic. Empty means none.</td></tr></tbody></table></div>
+<p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
+<p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
+<p><strong>Evidence.</strong> parsed</p>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --dx-commit-wake --dx-view-batches --dx-replaceable-topic orders</code></pre></div>
 </article><article class="api-item" id="api-cli-dx_share_plans" data-api-id="cli.dx_share_plans">
 <p class="api-name"><code>--dx-share-plans</code></p>
 <p><strong>Signature.</strong> <code>--dx-share-plans</code></p>
