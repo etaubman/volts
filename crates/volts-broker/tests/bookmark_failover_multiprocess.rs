@@ -14,25 +14,8 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-#[path = "support/ports.rs"]
-mod ports;
-
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-// Different checkouts share loopback. Keep the first port across both
-// broker lifetimes so a second copy cannot claim this block during restart.
-fn reserve_pair() -> (TcpListener, u16) {
-    let bind = |p| TcpListener::bind(("127.0.0.1", ports::port(p)));
-    for base in (37910..38000).step_by(5) {
-        if let Ok(lease) = bind(base) {
-            if (1..=4).all(|i| bind(base + i).is_ok()) {
-                return (lease, base);
-            }
-        }
-    }
-    panic!("no available bookmark broker port block")
-}
 
 struct Broker {
     child: Child,
@@ -48,8 +31,14 @@ impl Drop for Broker {
 }
 
 impl Broker {
-    fn spawn(data_dir: &Path, ws_port: u16, admin_port: u16, extra: &[&str]) -> Self {
-        let (ws_port, admin_port) = (ports::port(ws_port), ports::port(admin_port));
+    fn spawn(data_dir: &Path, extra: &[&str]) -> Self {
+        // The CLI requires explicit nonzero ports. Reserve both together
+        // so a second drill cannot mistake a running peer for its child.
+        let ws = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let admin = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let ws_port = ws.local_addr().unwrap().port();
+        let admin_port = admin.local_addr().unwrap().port();
+        drop((ws, admin));
         let child = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_volts-broker")))
             .arg("--ws-bind")
             .arg(format!("127.0.0.1:{ws_port}"))
@@ -70,7 +59,10 @@ impl Broker {
         };
         wait_for(Duration::from_secs(10), "admin and WS up", || {
             if let Some(status) = broker.child.try_wait().unwrap() {
-                panic!("broker on {ws_port}/{admin_port} exited at startup: {status}");
+                panic!(
+                    "broker for {} exited during startup: {status}",
+                    data_dir.display()
+                );
             }
             http_json(broker.admin_port, "GET", "/admin/v1/replication").is_ok()
                 && TcpStream::connect(("127.0.0.1", broker.ws_port)).is_ok()
@@ -280,13 +272,12 @@ const SYNC: [&str; 3] = [
 
 #[test]
 fn sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica() {
-    let (_lease, base) = reserve_pair();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let primary = Broker::spawn(pdir.path(), base + 1, base + 2, &SYNC);
+    let primary = Broker::spawn(pdir.path(), &SYNC);
     rt.block_on(async {
         let started = Instant::now();
         let err = bookmark_ack(&primary.ws_url(), "risk", 0).await;
@@ -298,12 +289,7 @@ fn sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica(
         );
     });
 
-    let replica = Broker::spawn(
-        rdir.path(),
-        base + 3,
-        base + 4,
-        &["--replicate-from", &primary.admin_ws()],
-    );
+    let replica = Broker::spawn(rdir.path(), &["--replicate-from", &primary.admin_ws()]);
     wait_for(Duration::from_secs(10), "replica attached", || {
         primary.replication()["replicasConnected"] == 1 && caught_up(&primary, &replica)
     });
@@ -340,16 +326,15 @@ fn sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica(
 
 #[test]
 fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restart() {
-    let (_lease, base) = reserve_pair();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let primary = Broker::spawn(pdir.path(), base + 1, base + 2, &[]);
+    let primary = Broker::spawn(pdir.path(), &[]);
     let follow = ["--replicate-from".to_string(), primary.admin_ws()];
     let follow: Vec<&str> = follow.iter().map(String::as_str).collect();
-    let replica = Broker::spawn(rdir.path(), base + 3, base + 4, &follow);
+    let replica = Broker::spawn(rdir.path(), &follow);
     wait_for(Duration::from_secs(10), "replica attached", || {
         primary.replication()["replicasConnected"] == 1
     });
@@ -370,7 +355,7 @@ fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restar
     drop(primary);
     drop(replica);
     assert_replica_log(rdir.path(), 20);
-    let replica = Broker::spawn(rdir.path(), base + 3, base + 4, &follow);
+    let replica = Broker::spawn(rdir.path(), &follow);
     replica.promote();
     assert_eq!(replica.committed(), 20);
     rt.block_on(async {
@@ -388,13 +373,12 @@ fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restar
 
 #[test]
 fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover() {
-    let (_lease, base) = reserve_pair();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let primary = Broker::spawn(pdir.path(), base + 1, base + 2, &[]);
+    let primary = Broker::spawn(pdir.path(), &[]);
     let mark = rt.block_on(async {
         publish(&primary.ws_url(), 0, 10).await;
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -407,7 +391,7 @@ fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover
     std::thread::sleep(Duration::from_millis(100));
     let follow = ["--replicate-from".to_string(), primary.admin_ws()];
     let follow: Vec<&str> = follow.iter().map(String::as_str).collect();
-    let replica = Broker::spawn(rdir.path(), base + 3, base + 4, &follow);
+    let replica = Broker::spawn(rdir.path(), &follow);
     wait_for(Duration::from_secs(10), "replica caught up", || {
         caught_up(&primary, &replica)
     });
@@ -429,7 +413,7 @@ fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover
 
     // After restart, the promoted replica resolves time-based bookmarks from its WAL.
     drop(replica);
-    let replica = Broker::spawn(rdir.path(), base + 3, base + 4, &[]);
+    let replica = Broker::spawn(rdir.path(), &[]);
     rt.block_on(async {
         let url = replica.ws_url();
         assert_eq!(
@@ -457,18 +441,13 @@ async fn publish_strict(url: &str, from: u64, to: u64) {
 fn w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let primary = Broker::spawn(pdir.path(), 37707, 37807, &[]);
+    let primary = Broker::spawn(pdir.path(), &[]);
     let epoch = primary.replication()["epoch"].as_u64().unwrap();
     rt.block_on(async {
         publish_strict(&primary.ws_url(), 0, 12).await;
         assert!(is_acked(&bookmark_ack(&primary.ws_url(), "w0", 7).await, 7));
     });
-    let replica = Broker::spawn(
-        rdir.path(),
-        37708,
-        37808,
-        &["--replicate-from", &primary.admin_ws()],
-    );
+    let replica = Broker::spawn(rdir.path(), &["--replicate-from", &primary.admin_ws()]);
     wait_for(Duration::from_secs(10), "data and bookmark cut", || {
         caught_up(&primary, &replica) && replica.bookmarks_applied() >= 1
     });
@@ -486,7 +465,7 @@ fn w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix() {
     });
     assert_eq!(replica.committed(), 18);
     drop(replica);
-    let restored = Broker::spawn(rdir.path(), 37708, 37808, &[]);
+    let restored = Broker::spawn(rdir.path(), &[]);
     assert_eq!(restored.replication()["epoch"], epoch + 1);
     rt.block_on(async {
         let url = restored.ws_url();
@@ -515,11 +494,11 @@ fn assert_replica_log(root: &Path, through: u64) {
 fn w0_torn_replica_catches_up_before_promotion() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let primary = Broker::spawn(pdir.path(), 37709, 37809, &[]);
+    let primary = Broker::spawn(pdir.path(), &[]);
     let epoch = primary.replication()["epoch"].as_u64().unwrap();
     let upstream = primary.admin_ws();
     let follow = ["--replicate-from", upstream.as_str()];
-    let replica = Broker::spawn(rdir.path(), 37710, 37810, &follow);
+    let replica = Broker::spawn(rdir.path(), &follow);
     rt.block_on(async {
         publish_strict(&primary.ws_url(), 0, 8).await;
         assert!(is_acked(
@@ -560,7 +539,7 @@ fn w0_torn_replica_catches_up_before_promotion() {
         ));
     });
 
-    let replica = Broker::spawn(rdir.path(), 37710, 37810, &follow);
+    let replica = Broker::spawn(rdir.path(), &follow);
     wait_for(Duration::from_secs(10), "repair and catch up", || {
         caught_up(&primary, &replica) && replica.bookmarks_applied() >= 2
     });
@@ -578,7 +557,7 @@ fn w0_torn_replica_catches_up_before_promotion() {
     });
     drop(replica);
     assert_replica_log(rdir.path(), 18);
-    let restored = Broker::spawn(rdir.path(), 37710, 37810, &[]);
+    let restored = Broker::spawn(rdir.path(), &[]);
     assert_eq!(restored.replication()["epoch"], epoch + 1);
     assert_eq!(restored.committed(), 18);
     rt.block_on(async {
@@ -592,4 +571,24 @@ fn w0_torn_replica_catches_up_before_promotion() {
             (0..18).collect::<Vec<_>>()
         );
     });
+}
+
+#[test]
+fn concurrent_drills_use_independent_brokers() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (a, b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let first = Broker::spawn(a.path(), &[]);
+    rt.block_on(publish_strict(&first.ws_url(), 0, 2));
+    let second = Broker::spawn(b.path(), &[]);
+    assert_eq!(
+        second.committed(),
+        0,
+        "second drill inherited the first WAL"
+    );
+    rt.block_on(publish_strict(&second.ws_url(), 0, 1));
+    assert_eq!(first.committed(), 2);
+    drop(first);
+    drop(second);
+    assert_replica_log(a.path(), 2);
+    assert_replica_log(b.path(), 1);
 }
