@@ -4,7 +4,7 @@ use super::{json, Result, Value, INPUT};
 #[group(id = "projection")]
 pub(crate) struct Query {
     topic: String,
-    /// One comparison such as 'qty >= :min'. Arguments are bound separately.
+    /// One comparison such as 'qty >= :min'. Arguments are bound separately. With watch --stream use the raw topic filter.
     #[arg(long = "where")]
     predicate: Option<String>,
     /// name=integer, name=true, name="text", or name=decimal:12.50
@@ -56,6 +56,17 @@ fn scalar(raw: &str) -> Result<Value> {
 }
 
 impl Query {
+    pub(super) fn stream_source(&self) -> Result<(&str, &str)> {
+        if self.topic.is_empty()
+            || !self.params.is_empty()
+            || !self.select.is_empty()
+            || !self.sort.is_empty()
+        {
+            return Err(INPUT);
+        }
+        Ok((&self.topic, self.predicate.as_deref().unwrap_or("")))
+    }
+
     pub(super) fn request(&self, op: &str) -> Result<Value> {
         let select = self
             .select
