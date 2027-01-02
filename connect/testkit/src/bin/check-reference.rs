@@ -95,6 +95,16 @@ fn check(root: &Path, name: &str, revision: &str) -> Result<String> {
     Ok(logical)
 }
 
+fn verify_build(campaign: &Path, screen: &Path) -> Result<()> {
+    for binary in ["connect-admin", "volts-broker", "connect-testkit"] {
+        let digest = |dir: &Path| fs::read(dir.join(binary)).map(Sha256::digest);
+        if digest(campaign)? != digest(screen)? {
+            return Err(format!("screen used different {binary}").into());
+        }
+    }
+    Ok(())
+}
+
 fn screen(root: &Path, revision: &str, logical: &str) -> Result<()> {
     let summary: Value = serde_json::from_slice(&fs::read(root.join("screen.json"))?)?;
     let raw = fs::read(root.join("pairs.jsonl"))?;
@@ -170,7 +180,11 @@ fn screen(root: &Path, revision: &str, logical: &str) -> Result<()> {
             }
         }
     }
-    if pairs.next().is_some()
+    let reported = summary["max_abs_noise_pct"]
+        .as_f64()
+        .ok_or("missing noise estimate")?;
+    if (reported - noise).abs() > 1e-9
+        || pairs.next().is_some()
         || summary["adverse_rounds"] != adverse
         || adverse != 0
         || summary["verdict"] != "within local noise envelope"
@@ -202,6 +216,7 @@ fn main() -> Result<()> {
         }
     }
     let soak = check(root, "soak", &args[2])?;
+    verify_build(root, &root.join(&args[3]))?;
     screen(&root.join(&args[3]), &args[2], &first)?;
     println!("C02 soak, restart and screen verified {soak}");
     Ok(())
@@ -212,6 +227,21 @@ mod tests {
     use super::*;
     use connect_testkit::Observation;
     use std::io::Write;
+    #[test]
+    fn reject_screen_rebuilt_with_other_binaries() {
+        let root = std::env::temp_dir().join(format!("screen-build-{}", std::process::id()));
+        let screen = root.join("screen");
+        fs::create_dir_all(&screen).unwrap();
+        for name in ["connect-admin", "volts-broker", "connect-testkit"] {
+            fs::write(root.join(name), name).unwrap();
+            fs::write(screen.join(name), name).unwrap();
+        }
+        verify_build(&root, &screen).unwrap();
+        fs::write(screen.join("volts-broker"), "different").unwrap();
+        assert!(verify_build(&root, &screen).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn reject_corruption_missing_histogram_and_incomplete_restart_trace() {
         let root = std::env::temp_dir().join(format!("reference-check-{}", std::process::id()));

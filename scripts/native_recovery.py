@@ -25,6 +25,8 @@ import time
 from websockets.sync.client import connect
 
 ROOT = Path(__file__).resolve().parents[1]
+BROKER = "volts-broker.exe" if os.name == "nt" else "volts-broker"
+INSPECTOR = "volts-layout.exe" if os.name == "nt" else "volts-layout"
 SPEC = ROOT / "spec/sbe/v1"
 MANIFEST = SPEC / "quote-durable.yaml"
 LAYOUT = SPEC / "quote-durable.layout.json"
@@ -227,7 +229,7 @@ def protobuf_primary(bins, binary, out):
     descriptor["codecs"] = ["protobuf", "sbe"]
     layout.write_text(json.dumps(descriptor))
     fingerprint = json.loads(subprocess.check_output(
-        [bins / "volts-layout", MANIFEST, layout]))["fingerprint"]
+        [bins / INSPECTOR, MANIFEST, layout]))["fingerprint"]
     data = out / "protobuf-primary"
     with (out / "protobuf-observer.jsonl").open("x") as ledger:
         with broker(binary, out, "protobuf-write", data, create=True, layout=layout) as (url, child, _):
@@ -518,7 +520,7 @@ def revocation(binary, out, fingerprint, ledger):
 
 def run(bins, binary, out, ledger, graceful, auth, hold):
     fingerprint = json.loads(subprocess.check_output(
-        [bins / "volts-layout", MANIFEST, LAYOUT]))["fingerprint"]
+        [bins / INSPECTOR, MANIFEST, LAYOUT]))["fingerprint"]
     activation(binary, out)
     protobuf_primary(bins, binary, out)
     data = out / "primary"
@@ -593,6 +595,6 @@ if __name__ == "__main__":
     args.out.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(dir=args.out) as temp, (args.out / "observer.jsonl").open("x") as observer:
         # Use the identical image for every launch, even during a local build.
-        binary = shutil.copy2(args.bin_dir / "volts-broker", Path(temp) / "volts-broker")
+        binary = shutil.copy2(args.bin_dir / BROKER, Path(temp) / BROKER)
         run(args.bin_dir.resolve(), binary.resolve(), args.out.resolve(), observer,
             args.graceful, args.auth, args.block_fsync)

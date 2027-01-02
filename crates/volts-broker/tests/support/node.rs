@@ -59,15 +59,28 @@ impl Broker {
         data_dir: Option<&Path>,
         extra: &[&str],
     ) -> Self {
+        Self::start_with_env(role, ws_port, admin_port, data_dir, extra, &[])
+    }
+
+    pub fn start_with_env(
+        role: &str,
+        ws_port: u16,
+        admin_port: u16,
+        data_dir: Option<&Path>,
+        extra: &[&str],
+        env: &[(&str, &str)],
+    ) -> Self {
         let (ws_port, admin_port) = (ports::port(ws_port), ports::port(admin_port));
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_volts-broker"));
-        cmd.arg("--ws-bind")
+        cmd.envs(env.iter().copied())
+            .arg("--ws-bind")
             .arg(format!("127.0.0.1:{ws_port}"))
             .arg("--admin-bind")
             .arg(format!("127.0.0.1:{admin_port}"))
             .args(extra)
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            // Preserve fatal shutdown diagnostics in the test log.
+            .stderr(Stdio::inherit());
         if let Some(dir) = data_dir {
             cmd.arg("--data-dir").arg(dir);
         }

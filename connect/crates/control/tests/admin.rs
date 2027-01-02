@@ -376,6 +376,22 @@ async fn tls_reload_switches_live_certificate_and_keeps_identity() {
         .with_root_certificates(roots)
         .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(config));
+    // Hold an authenticated route read open across both mutations. A
+    // connection negotiated with the old certificate must still complete.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut pending = connector
+        .connect(
+            "localhost".try_into().unwrap(),
+            TcpStream::connect(addr).await.unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending.get_ref().1.peer_certificates().unwrap()[0], old);
+    let query = format!(
+        "GET /connect/v1/routes HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n"
+    );
+    pending.write_all(query.as_bytes()).await.unwrap();
+    pending.flush().await.unwrap();
     for (revision, leaf, path, body) in [
         (
             1,
@@ -405,6 +421,16 @@ async fn tls_reload_switches_live_certificate_and_keeps_identity() {
         assert_eq!(plane.route("orders").unwrap().event_identity, "origin-1");
         assert!(!plane.scan_for_canary("CANARY-SECRET-ROTATED"));
     }
+    pending.write_all(b"\r\n").await.unwrap();
+    let mut reply = String::new();
+    pending.read_to_string(&mut reply).await.unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"));
+    assert!(!reply.contains("CANARY"));
+    assert!(!reply.contains(token));
+    let routes: serde_json::Value =
+        serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(routes["revision"], 3);
+    assert_eq!(routes["routes"][0]["event_identity"], "origin-1");
     assert_eq!(plane.lock().unwrap().audit().len(), 2);
 }
 
@@ -431,6 +457,13 @@ async fn admin_process_restart_and_redaction() {
     let path = dir.join("config.json");
     std::fs::write(&path, config.to_string()).unwrap();
     let binary = env!("CARGO_BIN_EXE_connect-admin");
+    let missing = Process::new(binary)
+        .arg("validate")
+        .arg(dir.join(secret))
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&missing.stderr).contains("CANARY"));
     let mut results = Vec::new();
     for _ in 0..2 {
         let mut child = Process::new(binary)
@@ -499,4 +532,56 @@ fn deny_unlisted_routes_and_invalid_worker_bounds() {
     let mut config = ControlConfig::default();
     config.worker_cpu.insert("jvm".into(), 0);
     assert!(ControlPlane::new(config).is_err());
+}
+
+#[test]
+fn resume_cannot_bypass_recovery_or_reconciliation_after_restart() {
+    for state in [ReadyState::Blocked, ReadyState::Recovering] {
+        let path = std::env::temp_dir().join(format!("f07-{state:?}-{}.db", std::process::id()));
+        let mut plane = plane_with_mutations();
+        plane.open_journal(&path).unwrap();
+        if state == ReadyState::Blocked {
+            plane.mark_blocked("orders").unwrap();
+        } else {
+            plane.mark_recovering("orders").unwrap();
+        }
+        let resume = |revision| {
+            command(
+                "resume",
+                Role::Operator,
+                revision,
+                Action::Resume {
+                    route_id: "orders".into(),
+                },
+            )
+        };
+        assert!(plane.apply(resume(1)).is_err());
+        assert_eq!(plane.readyz(), state);
+        assert_eq!(plane.revision(), 1);
+        assert!(plane.audit().is_empty());
+        for rev in 1..=2 {
+            plane
+                .apply(command(
+                    &format!("pause-{rev}"),
+                    Role::Operator,
+                    rev,
+                    Action::Pause {
+                        route_id: "orders".into(),
+                    },
+                ))
+                .unwrap();
+        }
+        drop(plane);
+        let mut plane = plane_with_mutations();
+        plane.open_journal(&path).unwrap();
+        assert_eq!(plane.readyz(), ReadyState::Paused);
+        let result = plane.apply(resume(3)).unwrap();
+        assert_eq!(plane.readyz(), state);
+        drop(plane);
+        let mut plane = plane_with_mutations();
+        plane.open_journal(&path).unwrap();
+        assert_eq!(plane.apply(resume(3)).unwrap(), result);
+        assert_eq!(plane.readyz(), state);
+        assert_eq!(plane.audit().len(), 3);
+    }
 }

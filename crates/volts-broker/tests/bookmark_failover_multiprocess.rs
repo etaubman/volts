@@ -4,7 +4,7 @@
 //! replica itself restarts, with no lost and no replayed entries.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -13,9 +13,6 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
-
-#[path = "support/ports.rs"]
-mod ports;
 
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -34,8 +31,14 @@ impl Drop for Broker {
 }
 
 impl Broker {
-    fn spawn(data_dir: &Path, ws_port: u16, admin_port: u16, extra: &[&str]) -> Self {
-        let (ws_port, admin_port) = (ports::port(ws_port), ports::port(admin_port));
+    fn spawn(data_dir: &Path, extra: &[&str]) -> Self {
+        // The CLI requires explicit nonzero ports. Reserve both together
+        // so a second drill cannot mistake a running peer for its child.
+        let ws = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let admin = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let ws_port = ws.local_addr().unwrap().port();
+        let admin_port = admin.local_addr().unwrap().port();
+        drop((ws, admin));
         let child = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_volts-broker")))
             .arg("--ws-bind")
             .arg(format!("127.0.0.1:{ws_port}"))
@@ -45,15 +48,22 @@ impl Broker {
             .arg(data_dir)
             .args(extra)
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
+            .env("TOKIO_WORKER_THREADS", "2")
             .spawn()
             .expect("spawn broker");
-        let broker = Self {
+        let mut broker = Self {
             child,
             ws_port,
             admin_port,
         };
         wait_for(Duration::from_secs(10), "admin and WS up", || {
+            if let Some(status) = broker.child.try_wait().unwrap() {
+                panic!(
+                    "broker for {} exited during startup: {status}",
+                    data_dir.display()
+                );
+            }
             http_json(broker.admin_port, "GET", "/admin/v1/replication").is_ok()
                 && TcpStream::connect(("127.0.0.1", broker.ws_port)).is_ok()
         });
@@ -156,8 +166,12 @@ async fn next_frame(ws: &mut Ws) -> Value {
 }
 
 async fn session(url: &str) -> Ws {
+    session_with(url, json!([])).await
+}
+
+async fn session_with(url: &str, capabilities: Value) -> Ws {
     let (mut ws, _) = connect_async(url).await.expect("connect");
-    let frame = json!({"op":"HELLO","rid":"h","versions":[1]});
+    let frame = json!({"op":"HELLO","rid":"h","versions":[1],"capabilities":capabilities});
     ws.send(Message::Text(frame.to_string())).await.unwrap();
     let reply = next_frame(&mut ws).await;
     assert_eq!(reply["op"], "WELCOME", "{reply}");
@@ -196,6 +210,7 @@ async fn replay(url: &str, bookmark: Value, name: Option<&str>) -> Vec<u64> {
     }
     ws.send(Message::Text(sub.to_string())).await.unwrap();
     let mut got = Vec::new();
+    let mut bounds = None;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         assert!(
@@ -205,8 +220,38 @@ async fn replay(url: &str, bookmark: Value, name: Option<&str>) -> Vec<u64> {
         );
         let v = next_frame(&mut ws).await;
         match v["op"].as_str() {
-            Some("UPSERT") => got.push(v["data"]["n"].as_u64().unwrap()),
-            Some("REPLAY_END") => return got,
+            Some("REPLAY_BEGIN") => {
+                let from = v["from"]["0"].as_str().unwrap().parse::<u64>().unwrap();
+                let through = v["through"]["0"].as_str().unwrap().parse::<u64>().unwrap();
+                assert!(bounds.replace((from, through)).is_none(), "{v}");
+            }
+            Some("UPSERT") => {
+                let (from, through) = bounds.expect("row before replay begin");
+                let offset = from + got.len() as u64 + 1;
+                assert!(offset <= through, "outside {bounds:?}: {v}");
+                assert_eq!(v["offset"], offset.to_string(), "{bounds:?} {v}");
+                let n = v["data"]["n"].as_u64().unwrap();
+                assert_eq!(n + 1, offset, "{bounds:?} {v}");
+                got.push(n);
+            }
+            Some("REPLAY_END") => {
+                let (from, through) = bounds.expect("missing replay begin");
+                assert_eq!(v["through"]["0"], through.to_string(), "{v}");
+                assert_eq!(v["count"], got.len().to_string(), "{v}");
+                assert_eq!(from + got.len() as u64, through, "{v}");
+                // REPLAY_END transitions to live delivery. Require the
+                // server to release this SID before the next independent
+                // reader uses it. An extra delivery here is also a failure.
+                let end = json!({"op":"UNSUBSCRIBE","rid":"done","sid":"replay","epoch":1});
+                ws.send(Message::Text(end.to_string())).await.unwrap();
+                let ended = next_frame(&mut ws).await;
+                assert_eq!(ended["op"], "END", "{ended}");
+                assert_eq!(ended["sid"], "replay", "{ended}");
+                let ack = next_frame(&mut ws).await;
+                assert_eq!(ack["op"], "ACK", "{ack}");
+                assert_eq!(ack["rid"], "done", "{ack}");
+                return got;
+            }
             Some("ERROR") => panic!("subscribe failed: {v}"),
             _ => {}
         }
@@ -227,9 +272,12 @@ const SYNC: [&str; 3] = [
 
 #[test]
 fn sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let primary = Broker::spawn(pdir.path(), 37701, 37801, &SYNC);
+    let primary = Broker::spawn(pdir.path(), &SYNC);
     rt.block_on(async {
         let started = Instant::now();
         let err = bookmark_ack(&primary.ws_url(), "risk", 0).await;
@@ -241,12 +289,7 @@ fn sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica(
         );
     });
 
-    let replica = Broker::spawn(
-        rdir.path(),
-        37702,
-        37802,
-        &["--replicate-from", &primary.admin_ws()],
-    );
+    let replica = Broker::spawn(rdir.path(), &["--replicate-from", &primary.admin_ws()]);
     wait_for(Duration::from_secs(10), "replica attached", || {
         primary.replication()["replicasConnected"] == 1 && caught_up(&primary, &replica)
     });
@@ -283,12 +326,15 @@ fn sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica(
 
 #[test]
 fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restart() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let primary = Broker::spawn(pdir.path(), 37703, 37803, &[]);
+    let primary = Broker::spawn(pdir.path(), &[]);
     let follow = ["--replicate-from".to_string(), primary.admin_ws()];
     let follow: Vec<&str> = follow.iter().map(String::as_str).collect();
-    let replica = Broker::spawn(rdir.path(), 37704, 37804, &follow);
+    let replica = Broker::spawn(rdir.path(), &follow);
     wait_for(Duration::from_secs(10), "replica attached", || {
         primary.replication()["replicasConnected"] == 1
     });
@@ -308,8 +354,10 @@ fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restar
 
     drop(primary);
     drop(replica);
-    let replica = Broker::spawn(rdir.path(), 37704, 37804, &follow);
+    assert_replica_log(rdir.path(), 20);
+    let replica = Broker::spawn(rdir.path(), &follow);
     replica.promote();
+    assert_eq!(replica.committed(), 20);
     rt.block_on(async {
         let url = replica.ws_url();
         assert_eq!(
@@ -325,9 +373,12 @@ fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restar
 
 #[test]
 fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let primary = Broker::spawn(pdir.path(), 37705, 37805, &[]);
+    let primary = Broker::spawn(pdir.path(), &[]);
     let mark = rt.block_on(async {
         publish(&primary.ws_url(), 0, 10).await;
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -340,7 +391,7 @@ fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover
     std::thread::sleep(Duration::from_millis(100));
     let follow = ["--replicate-from".to_string(), primary.admin_ws()];
     let follow: Vec<&str> = follow.iter().map(String::as_str).collect();
-    let replica = Broker::spawn(rdir.path(), 37706, 37806, &follow);
+    let replica = Broker::spawn(rdir.path(), &follow);
     wait_for(Duration::from_secs(10), "replica caught up", || {
         caught_up(&primary, &replica)
     });
@@ -362,7 +413,7 @@ fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover
 
     // After restart, the promoted replica resolves time-based bookmarks from its WAL.
     drop(replica);
-    let replica = Broker::spawn(rdir.path(), 37706, 37806, &[]);
+    let replica = Broker::spawn(rdir.path(), &[]);
     rt.block_on(async {
         let url = replica.ws_url();
         assert_eq!(
@@ -370,4 +421,174 @@ fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover
             expect
         );
     });
+}
+
+async fn publish_strict(url: &str, from: u64, to: u64) {
+    let mut ws = session_with(url, json!(["strict_receipt", "dx_extensions_v1"])).await;
+    for n in from..to {
+        let frame = json!({"op":"PUBLISH","rid":format!("p{n}"),"topic":"orders",
+            "key":format!("K{n:04}"),"data":{"n":n},"receipt":"DURABLE"});
+        ws.send(Message::Text(frame.to_string())).await.unwrap();
+        let ack = next_frame(&mut ws).await;
+        assert_eq!(ack["op"], "ACK", "{ack}");
+        assert_eq!(ack["rid"], frame["rid"], "{ack}");
+        assert_eq!(ack["achieved"], "DURABLE", "{ack}");
+        assert_eq!(ack["offset"], (n + 1).to_string(), "{ack}");
+    }
+}
+
+#[test]
+fn w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let primary = Broker::spawn(pdir.path(), &[]);
+    let epoch = primary.replication()["epoch"].as_u64().unwrap();
+    rt.block_on(async {
+        publish_strict(&primary.ws_url(), 0, 12).await;
+        assert!(is_acked(&bookmark_ack(&primary.ws_url(), "w0", 7).await, 7));
+    });
+    let replica = Broker::spawn(rdir.path(), &["--replicate-from", &primary.admin_ws()]);
+    wait_for(Duration::from_secs(10), "data and bookmark cut", || {
+        caught_up(&primary, &replica) && replica.bookmarks_applied() >= 1
+    });
+    drop(primary);
+    replica.promote();
+    assert_eq!(replica.replication()["epoch"], epoch + 1);
+    rt.block_on(async {
+        let url = replica.ws_url();
+        assert_eq!(
+            replay(&url, json!("MOST_RECENT"), Some("w0")).await,
+            (7..12).collect::<Vec<_>>()
+        );
+        publish_strict(&url, 12, 18).await;
+        assert!(is_acked(&bookmark_ack(&url, "w0", 14).await, 14));
+    });
+    assert_eq!(replica.committed(), 18);
+    drop(replica);
+    let restored = Broker::spawn(rdir.path(), &[]);
+    assert_eq!(restored.replication()["epoch"], epoch + 1);
+    rt.block_on(async {
+        let url = restored.ws_url();
+        assert_eq!(
+            replay(&url, json!("MOST_RECENT"), Some("w0")).await,
+            (14..18).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            replay(&url, json!("0"), None).await,
+            (0..18).collect::<Vec<_>>()
+        );
+    });
+}
+
+fn assert_replica_log(root: &Path, through: u64) {
+    let mut offsets = Vec::new();
+    volts_storage::journal::scan_entries_after(&root.join("partition"), 0, u64::MAX, |entry| {
+        offsets.push(entry.offset);
+        true
+    })
+    .unwrap();
+    assert_eq!(offsets, (1..=through).collect::<Vec<_>>());
+}
+
+#[test]
+fn w0_torn_replica_catches_up_before_promotion() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let primary = Broker::spawn(pdir.path(), &[]);
+    let epoch = primary.replication()["epoch"].as_u64().unwrap();
+    let upstream = primary.admin_ws();
+    let follow = ["--replicate-from", upstream.as_str()];
+    let replica = Broker::spawn(rdir.path(), &follow);
+    rt.block_on(async {
+        publish_strict(&primary.ws_url(), 0, 8).await;
+        assert!(is_acked(
+            &bookmark_ack(&primary.ws_url(), "cut", 5).await,
+            5
+        ));
+    });
+    wait_for(Duration::from_secs(10), "initial replica cut", || {
+        caught_up(&primary, &replica) && replica.bookmarks_applied() >= 1
+    });
+    drop(replica);
+    assert_replica_log(rdir.path(), 8);
+
+    // Take a real prefix of the next frame, without modifying any
+    // acknowledged bytes. The replica is offline for the entire write.
+    let segment = "partition/segment-00000000.log";
+    let source = pdir.path().join(segment);
+    let cut = std::fs::metadata(&source).unwrap().len() as usize;
+    rt.block_on(publish_strict(&primary.ws_url(), 8, 9));
+    let bytes = std::fs::read(&source).unwrap();
+    let next = &bytes[cut..];
+    assert!(next.len() > 16);
+    let target = rdir.path().join(segment);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&target)
+        .unwrap();
+    let previous = file.metadata().unwrap().len();
+    file.write_all(&next[..16]).unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    assert_eq!(std::fs::metadata(&target).unwrap().len(), previous + 16);
+    rt.block_on(async {
+        publish_strict(&primary.ws_url(), 9, 16).await;
+        assert!(is_acked(
+            &bookmark_ack(&primary.ws_url(), "cut", 11).await,
+            11
+        ));
+    });
+
+    let replica = Broker::spawn(rdir.path(), &follow);
+    wait_for(Duration::from_secs(10), "repair and catch up", || {
+        caught_up(&primary, &replica) && replica.bookmarks_applied() >= 2
+    });
+    assert_eq!(replica.committed(), 16);
+    drop(primary);
+    replica.promote();
+    assert_eq!(replica.replication()["epoch"], epoch + 1);
+    rt.block_on(async {
+        let url = replica.ws_url();
+        assert_eq!(
+            replay(&url, json!("MOST_RECENT"), Some("cut")).await,
+            (11..16).collect::<Vec<_>>()
+        );
+        publish_strict(&url, 16, 18).await;
+    });
+    drop(replica);
+    assert_replica_log(rdir.path(), 18);
+    let restored = Broker::spawn(rdir.path(), &[]);
+    assert_eq!(restored.replication()["epoch"], epoch + 1);
+    assert_eq!(restored.committed(), 18);
+    rt.block_on(async {
+        let url = restored.ws_url();
+        assert_eq!(
+            replay(&url, json!("MOST_RECENT"), Some("cut")).await,
+            (11..18).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            replay(&url, json!("0"), None).await,
+            (0..18).collect::<Vec<_>>()
+        );
+    });
+}
+
+#[test]
+fn concurrent_drills_use_independent_brokers() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (a, b) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let first = Broker::spawn(a.path(), &[]);
+    rt.block_on(publish_strict(&first.ws_url(), 0, 2));
+    let second = Broker::spawn(b.path(), &[]);
+    assert_eq!(
+        second.committed(),
+        0,
+        "second drill inherited the first WAL"
+    );
+    rt.block_on(publish_strict(&second.ws_url(), 0, 1));
+    assert_eq!(first.committed(), 2);
+    drop(first);
+    drop(second);
+    assert_replica_log(a.path(), 2);
+    assert_replica_log(b.path(), 1);
 }

@@ -914,6 +914,48 @@ mod tests {
     }
 
     #[test]
+    fn q22_02_reused_connection_ordinals_keep_topic_identity() {
+        let hub = StageTraceHub::with_sample_every(1);
+        let a = try_begin_publish(&hub, 11, 1, "a").unwrap();
+        let b = try_begin_publish(&hub, 12, 1, "b").unwrap();
+        for token in [a, b] {
+            mark_lane_enqueued(&hub, token);
+        }
+        mark_lane_dequeued(&hub, &[a, b]);
+        for (token, topic) in [(a, "a"), (b, "b")] {
+            mark_topic_lock_held(&hub, token);
+            mark_wal_complete(&hub, token);
+            bind_committed_offset(&hub, token, topic, 7);
+            note_fan_out_enqueued(&hub, topic, 7, true);
+            finish_publish_commit(&hub, token, topic, 7);
+        }
+        let flush = |topic: &str| {
+            note_session_ws_flush(
+                &hub,
+                &[TraceFlushKey {
+                    topic: topic.into(),
+                    offset: 7,
+                }],
+            )
+        };
+        flush("unknown");
+        assert_eq!(hub.summary().traces_completed, 0);
+        flush("b");
+        flush("b");
+        // summary() drains completed samples. Inspect the pending identity
+        // directly so both completions are counted in one final window.
+        {
+            let pending = hub.pending_by_offset.lock().unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[&("a".into(), 7)].token, a);
+        }
+        flush("a");
+        assert_eq!(hub.summary().traces_completed, 2);
+        assert_eq!(hub.summary().unmatched_flushes, 2);
+        assert!(hub.pending_by_offset.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn two_topics_same_offset_flush_match_by_topic() {
         let hub = StageTraceHub::with_sample_every(1);
         drive_full_trace(&hub, 1, 1, "topic-a", 1);

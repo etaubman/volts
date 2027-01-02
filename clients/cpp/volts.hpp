@@ -33,6 +33,9 @@ struct FrameView {
 class Session {
     std::unique_ptr<volts_session, decltype(&volts_session_close)> session_;
 
+    Session(volts_session* handle, decltype(&volts_session_close) close)
+        : session_(handle, close) {}
+
     static const char* text(const std::string& value) {
         if (value.find('\0') != std::string::npos) {
             throw std::invalid_argument("embedded NUL in Volts string");
@@ -60,6 +63,14 @@ public:
         : session_(volts_session_open_dx(text(url), token ? text(*token) : nullptr, timeout_ms),
                    &volts_session_close) {
         if (!session_) throw std::runtime_error(volts_last_error());
+    }
+
+    /// Require changefeed v1. A refused HELLO retains its JSON in what().
+    static Session open_streams(const std::string& url, uint32_t timeout_ms = 5000,
+                                const std::optional<std::string>& token = std::nullopt) {
+        auto* handle = volts_session_open_streams(text(url), token ? text(*token) : nullptr, timeout_ms);
+        if (!handle) throw std::runtime_error(volts_last_error());
+        return Session(handle, &volts_session_close);
     }
 
     bool supports(const std::string& name) const {

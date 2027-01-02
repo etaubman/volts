@@ -115,6 +115,9 @@ pub struct RouteStatus {
     pub route_id: String,
     pub revision: u64,
     pub state: ReadyState,
+    // A pause must not clear a recovery or reconciliation requirement.
+    #[serde(default)]
+    resume_state: Option<ReadyState>,
     pub event_identity: String,
     pub secret_name: Option<String>,
 }
@@ -272,6 +275,12 @@ impl ControlPlane {
                     {
                         return Err(journal_error());
                     }
+                    if status.revision != rev
+                        || status.resume_state == Some(ReadyState::Paused)
+                        || audit.route_id.as_ref() != Some(&status.route_id)
+                    {
+                        return Err(journal_error());
+                    }
                     *registered = status;
                 }
                 self.revision = rev;
@@ -334,6 +343,7 @@ impl ControlPlane {
                 route_id: route_id.to_string(),
                 revision: self.revision,
                 state: ReadyState::Ready,
+                resume_state: None,
                 event_identity: event_identity.to_string(),
                 secret_name: None,
             },
@@ -456,11 +466,18 @@ impl ControlPlane {
         let mut generation = self.tls_generation;
         let op = match (&command.action, &mut next) {
             (Action::Pause { .. }, Some(route)) => {
-                route.state = ReadyState::Paused;
+                if route.state != ReadyState::Paused {
+                    route.resume_state = Some(route.state);
+                    route.state = ReadyState::Paused;
+                }
                 "pause"
             }
             (Action::Resume { .. }, Some(route)) => {
-                route.state = ReadyState::Ready;
+                if route.state != ReadyState::Paused {
+                    return Err(ControlError::Message("route is not paused".into()));
+                }
+                // Legacy paused entries carry no proof that the route was ready.
+                route.state = route.resume_state.take().unwrap_or(ReadyState::Recovering);
                 "resume"
             }
             (Action::RotateSecret { secret, .. }, Some(route)) => {

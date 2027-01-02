@@ -1,0 +1,45 @@
+name: Strict receipt crash matrix
+on:
+  schedule:
+    - cron: '37 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency: strict-receipt-crash-matrix
+
+jobs:
+  crash:
+    if: github.repository == 'etaubman/volts' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - name: Q02 strict receipt process boundaries
+        env:
+          VOLTS_CRASH_EVIDENCE: ${{ github.workspace }}/evidence
+          VOLTS_LIFECYCLE_LOG: ${{ github.workspace }}/evidence/exits.jsonl
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git rev-parse HEAD > evidence/revision
+          rustc -Vv > evidence/environment
+          uname -a >> evidence/environment
+          cargo test --locked -p volts-broker --features strict-crash-tests --test strict_crash_matrix -- --nocapture 2>&1 | tee evidence/strict.log
+      - name: Q02-11 checkpoint and suffix damage
+        if: always()
+        run: |
+          set -euo pipefail
+          cargo test --locked -p volts-storage --test wal_fault_injection q02_11 -- --ignored 2>&1 | tee evidence/recovery.log
+          grep -q '1 passed' evidence/recovery.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strict-receipt-crashes
+          path: evidence/
+          if-no-files-found: error

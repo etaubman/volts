@@ -1,9 +1,22 @@
 import { defineConfig } from "vitest/config";
 
+import { archive } from "../../scripts/starter.mjs";
+
 const brokerAdmin = "http://127.0.0.1:9100";
 const brokerWs = "ws://127.0.0.1:9000";
 
 export default defineConfig({
+  plugins: [{
+    name: "local-starter-archives",
+    resolveId(id) {
+      if (id === "virtual:volts-starters") return "\0" + id;
+    },
+    load(id) {
+      if (id !== "\0virtual:volts-starters") return;
+      const projects = { python: archive("python"), typescript: archive("typescript") };
+      return "export default " + JSON.stringify(projects);
+    },
+  }],
   worker: {
     format: "es",
   },

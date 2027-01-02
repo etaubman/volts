@@ -87,7 +87,14 @@ async fn receive(socket: &mut Socket) -> Result<(String, Value)> {
     Err("broker closed connection".into())
 }
 
-async fn connect(url: &str, token: Option<&str>, dx: bool) -> Result<(Socket, CString)> {
+#[derive(Clone, Copy, PartialEq)]
+enum Profile {
+    Basic,
+    Reads,
+    Streams,
+}
+
+async fn connect(url: &str, token: Option<&str>, profile: Profile) -> Result<(Socket, CString)> {
     let mut request = url.into_client_request()?;
     request
         .headers_mut()
@@ -105,7 +112,7 @@ async fn connect(url: &str, token: Option<&str>, dx: bool) -> Result<(Socket, CS
         "op":"HELLO", "rid":"hello", "versions":[1], "client":"volts-ffi",
         "capabilities":["snapshot","progress"]
     });
-    if dx {
+    if profile != Profile::Basic {
         hello["capabilities"] = json!([
             "snapshot",
             "progress",
@@ -114,13 +121,25 @@ async fn connect(url: &str, token: Option<&str>, dx: bool) -> Result<(Socket, CS
             "dx_query_v1"
         ]);
     }
+    if profile == Profile::Streams {
+        hello["capabilities"]
+            .as_array_mut()
+            .expect("static capability list")
+            .push(json!("dx_changefeed_v1"));
+    }
     if let Some(token) = token {
         hello["token"] = json!(token);
     }
     socket.send(Message::Text(hello.to_string())).await?;
     let (welcome, reply) = receive(&mut socket).await?;
+    if profile == Profile::Streams && reply["op"] == "ERROR" {
+        return Err(welcome.into());
+    }
     if reply["op"] != "WELCOME" || reply["version"] != 1 || reply["rid"] != "hello" {
         return Err(format!("expected WELCOME, received {reply}").into());
+    }
+    if profile == Profile::Streams && reply["extensions"]["dx_changefeed_v1"]["version"] != 1 {
+        return Err("UNSUPPORTED_CAPABILITY".into());
     }
     Ok((socket, CString::new(welcome)?))
 }
@@ -136,7 +155,7 @@ pub unsafe extern "C" fn volts_session_open(
     token: *const c_char,
     timeout_ms: u32,
 ) -> *mut Session {
-    unsafe { open(url, token, timeout_ms, false) }
+    unsafe { open(url, token, timeout_ms, Profile::Basic) }
 }
 
 /// Open a session that offers v1 data reads and query pagination.
@@ -150,14 +169,28 @@ pub unsafe extern "C" fn volts_session_open_dx(
     token: *const c_char,
     timeout_ms: u32,
 ) -> *mut Session {
-    unsafe { open(url, token, timeout_ms, true) }
+    unsafe { open(url, token, timeout_ms, Profile::Reads) }
+}
+
+/// Require changefeed v1 in addition to offering application reads.
+/// A HELLO refusal leaves the complete JSON error in volts_last_error.
+///
+/// # Safety
+/// URL and optional token must be readable NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn volts_session_open_streams(
+    url: *const c_char,
+    token: *const c_char,
+    timeout_ms: u32,
+) -> *mut Session {
+    unsafe { open(url, token, timeout_ms, Profile::Streams) }
 }
 
 unsafe fn open(
     url: *const c_char,
     token: *const c_char,
     timeout_ms: u32,
-    dx: bool,
+    profile: Profile,
 ) -> *mut Session {
     ffi(ptr::null_mut(), || {
         if tokio::runtime::Handle::try_current().is_ok() {
@@ -175,7 +208,7 @@ unsafe fn open(
         let wait = Duration::from_millis(timeout_ms.into());
         let runtime = Builder::new_current_thread().enable_all().build()?;
         let (socket, welcome) =
-            match runtime.block_on(async { timeout(wait, connect(url, token, dx)).await }) {
+            match runtime.block_on(async { timeout(wait, connect(url, token, profile)).await }) {
                 Ok(result) => result?,
                 Err(_) => {
                     // A blocking DNS lookup may still be in progress.

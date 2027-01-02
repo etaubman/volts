@@ -40,7 +40,8 @@ public sealed partial class VoltsSession : IDisposable
 
     /// <inheritdoc cref="ConnectAsync(Uri, TimeSpan, string?, CancellationToken)"/>
     internal static async Task<VoltsSession> ConnectAsync(Uri uri, TimeSpan timeout, string? token,
-        CancellationToken cancellationToken, int prefetchMessages, int prefetchChars, bool dx = false)
+        CancellationToken cancellationToken, int prefetchMessages, int prefetchChars, bool dx = false,
+        bool streams = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         var ws = new ClientWebSocket();
@@ -56,11 +57,15 @@ public sealed partial class VoltsSession : IDisposable
                 ["op"] = "HELLO", ["versions"] = new[] { 1 }, ["client"] = "volts-csharp"
             };
             if (dx) hello["capabilities"] = new[] { "dx_extensions_v1", "dx_read_v1", "dx_query_v1" };
+            if (streams) hello["capabilities"] = new[]
+                { "dx_extensions_v1", "dx_read_v1", "dx_query_v1", "dx_changefeed_v1" };
             if (token != null) hello["token"] = token;
             session.Welcome = await session.RequestAsync(hello, "WELCOME", deadline.Token).ConfigureAwait(false);
             if (!session.Welcome.TryGetProperty("version", out var version)
                 || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var major) || major != 1)
                 throw new InvalidDataException("Expected Volts version 1");
+            if (streams && !session.Supports("dx_changefeed_v1"))
+                throw new NotSupportedException("UNSUPPORTED_CAPABILITY");
             return session;
         }
         catch
@@ -93,7 +98,10 @@ public sealed partial class VoltsSession : IDisposable
         RequestAsync(new() { ["op"] = "UNSUBSCRIBE", ["sid"] = sid, ["epoch"] = epoch },
             "ACK", cancellationToken);
 
-    public async Task<JsonElement> ReceiveAsync(CancellationToken cancellationToken = default)
+    public Task<JsonElement> ReceiveAsync(CancellationToken cancellationToken = default) =>
+        ReceiveCoreAsync(false, cancellationToken);
+
+    private async Task<JsonElement> ReceiveCoreAsync(bool keepRefusals, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
@@ -115,6 +123,10 @@ public sealed partial class VoltsSession : IDisposable
         {
             var data = await ReadMessageAsync(deadline.Token).ConfigureAwait(false);
             return ParseMessage(data);
+        }
+        catch (BrokerException) when (keepRefusals)
+        {
+            throw;
         }
         catch
         {

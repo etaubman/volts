@@ -1,0 +1,141 @@
+{
+  "auth": {"auth": true, "steps": [
+    {"open":"fixture","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}}
+  ]},
+  "auth-refusal": {"auth": true, "steps": [
+    {"open":"denied","expect":{"op":"ERROR","code":"AUTH_FAILED","retryable":false}}
+  ]},
+  "publish": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"GET","rid":"get","topic":"orders","key":"A"},"expect":{"op":"GET_RESULT","rid":"get","row":{"data":{"qty":1},"version":"1"}}}
+  ]},
+  "snapshot": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"SUBSCRIBE","rid":"sub","topic":"orders","sid":"s","mode":"snapshot_live"},"expect":{"op":"ACCEPTED","rid":"sub","sid":"s"}},
+    {"expect":{"op":"SNAPSHOT_BEGIN","sid":"s"}},
+    {"expect":{"op":"ROWS","sid":"s","rows":[{"key":"A","data":{"qty":1}}]}},
+    {"expect":{"op":"SNAPSHOT_END","sid":"s"}},
+    {"open":"","peer":"writer","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"peer":"writer","send":{"op":"PUBLISH","rid":"p2","topic":"orders","key":"A","data":{"qty":2}},"expect":{"op":"ACK","rid":"p2","level":"APPLIED"}},
+    {"expect":{"op":"UPSERT","sid":"s","key":"A","data":{"qty":2}}}
+  ]},
+  "orderBy": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"PUBLISH","rid":"p2","topic":"orders","key":"B","data":{"qty":2}},"expect":{"op":"ACK","rid":"p2","level":"APPLIED"}},
+    {"send":{"op":"SUBSCRIBE_VIEWPORT","rid":"start","topic":"orders","subId":"v","limit":1,"orderBy":{"field":"/qty","direction":"desc"}},"expect":{"op":"ACCEPTED","rid":"start"}},
+    {"expect":{"op":"VIEWPORT_BEGIN"}},
+    {"expect":{"op":"VIEWPORT_ROWS","rows":[{"key":"B"}]}},
+    {"expect":{"op":"VIEWPORT_END"}},
+    {"send":{"op":"MOVE_VIEWPORT","rid":"move","subId":"v","offset":1,"limit":1},"expect":{"op":"VIEWPORT_DELTA","rid":"move","enter":[{"key":"A"}],"leave":[{"key":"B"}],"subId":"v"}}
+  ]},
+  "sort": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"PUBLISH","rid":"p2","topic":"orders","key":"B","data":{"qty":2}},"expect":{"op":"ACK","rid":"p2","level":"APPLIED"}},
+    {"send":{"op":"SUBSCRIBE_VIEWPORT","rid":"start","topic":"orders","subId":"v","limit":1,"sort":{"field":"/qty","dir":"desc"}},"expect":{"op":"ACCEPTED","rid":"start"}},
+    {"expect":{"op":"VIEWPORT_BEGIN"}},
+    {"expect":{"op":"VIEWPORT_ROWS","rows":[{"key":"B"}]}},
+    {"expect":{"op":"VIEWPORT_END"}},
+    {"send":{"op":"MOVE_VIEWPORT","rid":"move","subId":"v","offset":1,"limit":1},"expect":{"op":"VIEWPORT_DELTA","rid":"move","enter":[{"key":"A"}],"leave":[{"key":"B"}],"subId":"v"}}
+  ]},
+  "sort-array": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"PUBLISH","rid":"p2","topic":"orders","key":"B","data":{"qty":2}},"expect":{"op":"ACK","rid":"p2","level":"APPLIED"}},
+    {"send":{"op":"SUBSCRIBE_VIEWPORT","rid":"start","topic":"orders","subId":"v","limit":1,"sort":[{"field":"/qty","dir":"desc"}]},"expect":{"op":"ACCEPTED","rid":"start"}},
+    {"expect":{"op":"VIEWPORT_BEGIN"}},
+    {"expect":{"op":"VIEWPORT_ROWS","rows":[{"key":"B"}]}},
+    {"expect":{"op":"VIEWPORT_END"}},
+    {"send":{"op":"MOVE_VIEWPORT","rid":"move","subId":"v","offset":1,"limit":1},"expect":{"op":"VIEWPORT_DELTA","rid":"move","enter":[{"key":"A"}],"leave":[{"key":"B"}],"subId":"v"}}
+  ]},
+  "unknown-key": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"SUBSCRIBE_VIEWPORT","rid":"start","topic":"orders","subId":"v","limit":1,"sort":{"field":"/qty","dir":"desc"},"typo":true},"expect":{"op":"ERROR","rid":"start","code":"BAD_SCHEMA","retryable":false}}
+  ]},
+  "changes": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"SUBSCRIBE_CHANGES","rid":"feed","sid":"s","topic":"orders","includeAfter":true},"expect":{"op":"ACCEPTED","rid":"feed","sid":"s"}},
+    {"open":"","peer":"writer","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"peer":"writer","send":{"op":"PUBLISH","rid":"p2","topic":"orders","key":"B","data":{"qty":2}},"expect":{"op":"ACK","rid":"p2","level":"APPLIED"}},
+    {"expect":{"op":"CHANGE","sid":"s","key":"B","dseq":"1","offset":"2","after":{"data":{"qty":2}}}}
+  ]},
+  "commit-wake": {"wake": true, "steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"SUBSCRIBE_CHANGES","rid":"feed","sid":"s","topic":"orders","includeAfter":true},"expect":{"op":"ACCEPTED","rid":"feed","sid":"s"}},
+    {"open":"","peer":"writer","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"peer":"writer","send":{"op":"PUBLISH","rid":"p2","topic":"orders","key":"B","data":{"qty":2}},"expect":{"op":"ACK","rid":"p2","level":"APPLIED"}},
+    {"expect":{"op":"CHANGE","sid":"s","key":"B","dseq":"1","offset":"2","after":{"data":{"qty":2}}}}
+  ]},
+  "bookmark": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"BOOKMARK_ACK","rid":"save","topic":"orders","name":"desk","bookmark":"1"},"expect":{"op":"ACK","rid":"save","level":"PERSISTED","bookmark":"1"}},
+    {"send":{"op":"PUBLISH","rid":"p2","topic":"orders","key":"B","data":{"qty":2}},"expect":{"op":"ACK","rid":"p2","level":"APPLIED"}},
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"SUBSCRIBE","rid":"sub","topic":"orders","sid":"s","mode":"snapshot_live","bookmark":"MOST_RECENT","bookmarkName":"desk"},"expect":{"op":"ACCEPTED","rid":"sub","sid":"s"}},
+    {"expect":{"op":"REPLAY_BEGIN","from":{"0":"1"},"through":{"0":"2"}}},
+    {"expect":{"op":"UPSERT","sid":"s","key":"B"}},
+    {"expect":{"op":"REPLAY_END","count":"1"}}
+  ]},
+  "resume": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"SUBSCRIBE","rid":"sub","topic":"orders","sid":"s","mode":"snapshot_live"},"expect":{"op":"ACCEPTED","rid":"sub","sid":"s"}},
+    {"expect":{"op":"SNAPSHOT_BEGIN","sid":"s"}},
+    {"expect":{"op":"ROWS","sid":"s","rows":[{"key":"A","data":{"qty":1}}]}},
+    {"expect":{"op":"SNAPSHOT_END","sid":"s"}},
+    {"send":{"op":"RESUME","rid":"repair","sid":"s","generation":"g1","cursor":{"0":"0"}},"expect":{"op":"RESUME_BEGIN","rid":"repair"}},
+    {"expect":{"op":"UPSERT","sid":"s","key":"A"}},
+    {"expect":{"op":"RESUME_END"}}
+  ]},
+  "patch": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"PATCH","rid":"edit","topic":"orders","key":"A","baseVersion":"1","ops":[{"kind":"INCREMENT","field":"/filled","delta":2}]},"expect":{"op":"ACK","rid":"edit","level":"APPLIED"}},
+    {"send":{"op":"GET","rid":"get","topic":"orders","key":"A"},"expect":{"op":"GET_RESULT","rid":"get","row":{"data":{"filled":"2"},"version":"2"}}}
+  ]},
+  "patch-atomic": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"PATCH","rid":"edit","topic":"orders","key":"A","baseVersion":"1","ops":[{"kind":"INCREMENT","field":"/filled","delta":2},{"kind":"INVALID","field":"/qty"}]},"expect":{"op":"ERROR","rid":"edit","code":"BAD_SCHEMA","retryable":false}},
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"GET","rid":"get","topic":"orders","key":"A"},"expect":{"op":"GET_RESULT","rid":"get","row":{"data":{"filled":"0"},"version":"1"}}}
+  ]},
+  "patch-version": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"send":{"op":"PATCH","rid":"edit","topic":"orders","key":"A","baseVersion":"","ops":[{"kind":"INCREMENT","field":"/filled","delta":2}]},"expect":{"op":"ERROR","rid":"edit","code":"BAD_SCHEMA","retryable":false}},
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"GET","rid":"get","topic":"orders","key":"A"},"expect":{"op":"GET_RESULT","rid":"get","row":{"data":{"filled":"0"},"version":"1"}}}
+  ]},
+  "slow-policy": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"SUBSCRIBE","rid":"sub","topic":"orders","sid":"s","mode":"snapshot_live","slowClient":{"policy":"disconnect","backlog":2}},"expect":{"op":"ACCEPTED","rid":"sub","sid":"s"}},
+    {"expect":{"op":"SNAPSHOT_BEGIN"}},
+    {"expect":{"op":"SNAPSHOT_END"}}
+  ]},
+  "slow-refusal": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"SUBSCRIBE","rid":"slow","topic":"orders","sid":"s","slowClient":"pause"},"expect":{"op":"ERROR","rid":"slow","code":"BAD_SCHEMA","retryable":false}}
+  ]},
+  "batch": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"BATCH","rid":"batch","entries":[{"op":"PUBLISH","rid":"p1","topic":"orders","key":"A","data":{"qty":1}},{"op":"PUBLISH","rid":"bad","topic":"orders","key":"Z"}]},"expect":{"op":"ACK","rid":"p1","level":"APPLIED"}},
+    {"expect":{"op":"ERROR","rid":"bad","code":"BAD_SCHEMA"}},
+    {"expect":{"op":"ACK","rid":"batch","level":"RECEIVED"}}
+  ]},
+  "pressure": {"steps": [
+    {"open":"","expect":{"op":"WELCOME","version":1,"extensions":{"dx_read_v1":{"version":1},"dx_changefeed_v1":{"version":1}}}},
+    {"send":{"op":"SUBSCRIBE","rid":"sub","topic":"orders","sid":"s","mode":"snapshot_live","slowClient":{"policy":"disconnect","backlog":2}},"expect":{"op":"ACCEPTED","rid":"sub","sid":"s"}},
+    {"expect":{"op":"SNAPSHOT_BEGIN"}},
+    {"expect":{"op":"SNAPSHOT_END"}},
+    {"flood":2400,"expect":{"op":"ERROR","sid":"s","code":"SLOW_CLIENT","retryable":true,"cursor":{}}}
+  ]}
+}
