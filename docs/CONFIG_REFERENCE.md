@@ -34,6 +34,14 @@ The default process serves volatile state on loopback. Supply distinct numeric I
 | `--transactions` | false | Admit local transactions and atomic WAL shipping; requires `--data-dir` |
 | `--work-queues` | none | Operator JSON catalog of named durable queues; requires authentication |
 | `--topic-manifest` | none | Bind one topic to a schema manifest; repeat per topic |
+| `--codec-registry` | false | Enable native WebSocket profiles; requires `native-codecs` build and matching `--codec-layout` per `--topic-manifest` |
+| `--codec-layout` | none | Layout JSON sidecar for a manifest; repeatable; requires `--codec-registry` |
+| `--enable-protobuf` | false | Allow experimental Protobuf profile where the layout declares it; requires `--codec-registry` |
+| `--native-data-dir` | none | Dedicated journaled native root; conflicts with `--data-dir`; requires `--codec-registry` |
+| `--create-native-root` | false | Initialize an empty native data root on first start only; requires `--native-data-dir` |
+| `--native-mixed` | false | Authorized JSON business access on mapped native topics; requires `--codec-registry` |
+| `--native-read-only` | false | Recover native state and refuse native writes; requires `--native-data-dir` |
+| `--native-no-bind` | false | Recovery reader: suppress native WebSocket negotiation; requires `--native-read-only` |
 | `--multi-topic-publish` | false | Experimental independent-topic staging. Off by default. When on, WELCOME advertises `dx_multi_topic_publish_v1`, and eligible volatile publisher-only publishes with `independentTopics: true` are grouped by topic. Dispatch is still serial |
 | `--dx-commit-wake` | false | Ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers drain on the commit signal instead of the 20 ms poll. Joins, windows and aggregates keep the poll |
 | `--dx-view-batches` | false | Requires `--dx-commit-wake`. Reserved; exact query delivery stays in force |
@@ -81,6 +89,14 @@ Run [demo mode](OPERATOR_RUNBOOK.md) separately. It switches to volatile state a
 | `query_indexes` | empty | Application query indexes |
 | `exact_history` | false | Exact commit-time history |
 | `topic_manifests` | empty | Per-topic schema manifests |
+| `codec_registry` | false | Native WebSocket profiles enabled |
+| `codec_layouts` | empty | Per-topic layout sidecars |
+| `enable_protobuf` | false | Protobuf profile allowed |
+| `native_data_dir` | none | Separate native journal root |
+| `create_native_root` | false | First-start native root init |
+| `native_mixed` | false | JSON reads on native-mapped topics |
+| `native_read_only` | false | Native recovery without writes |
+| `native_no_bind` | false | Suppress native WS on recovery reader |
 | `read_fields` | empty | Application read allowlists |
 
 These library defaults precede CLI sizing. A default CLI process applies the [memory profile](#memory-profile-presets-voltsmemoryprofile) and starts with 8,192 retained entries, 8,192 keys and 256 queue slots.
@@ -193,6 +209,20 @@ Treat the budget as a sizing input. Track actual memory with `gauges.processRssB
 ```
 
 Supply precomputed fingerprints in `tokenSha256` if preferred. Revocation and admin mutations persist under `--data-dir` (see [`SECURITY_AND_AUTH.md`](SECURITY_AND_AUTH.md)).
+
+## Application CLI (`volts` from `volts-cli`)
+
+Built separately from `volts-broker`. Streaming watch requires `--endpoint` and `--format jsonl`.
+
+| Flag | Default | Notes |
+|---|---|---|
+| `watch --stream` | off | Topic-level JSONL; conflicts with non-stream `watch --limit` |
+| `watch --follow` | off | Requires `--stream`; continues after snapshot/replay init |
+| `watch --resume PATH` | none | Processed bookmark JSON; requires `--follow` |
+| `watch --changes N` | none | Stop after N live changes; requires `--follow` |
+| `watch --max-pages` | 4096 | Initialization frame budget; requires `--stream` |
+| `watch --max-bytes` | 16777216 | Init serialization budget and max live frame size |
+| `--deadline-ms` (global) | 10000 | Applies to watch and other operations; max 300000 |
 
 ## Related
 

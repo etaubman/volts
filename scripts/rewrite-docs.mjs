@@ -1,6 +1,17 @@
 // Rebuild navigation, home, generated chapters, use cases and llms exports.
 import { readFile, writeFile } from "node:fs/promises";
 import { loadRoadmap, renderRoadmapBody, renderRoadmapMarkdown } from "./roadmap-page.mjs";
+import {
+  extraChapters,
+  extraLeads,
+  extraPages,
+  recoveryAugment,
+  recoveryPageExtra,
+  sdksConformanceSection,
+  consoleV030Sections,
+  configurationNativeFlags,
+  whatsNewV030,
+} from "./site-v030-content.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -74,6 +85,7 @@ const chapters = [
   ["examples", "Guides", "Run SDK examples"],
   ["sdks", "Guides", "Choose a client"],
   ["typescript", "Guides", "TypeScript client"],
+  ...extraChapters.slice(0, 7),
   ["rust", "Guides", "Rust client"],
   ["binary", "Guides", "Decode a binary frame"],
   ["tools", "Guides", "Generate fixtures"],
@@ -94,6 +106,7 @@ const chapters = [
   ["monitoring", "Operations", "Health and metrics"],
   ["incidents", "Operations", "Troubleshoot"],
   ["console", "Operations", "Operations console"],
+  ...extraChapters.slice(7),
   ["screens", "Operations", "Console screenshots"],
   ["performance", "Operations", "Performance"],
   ["changelog", "Operations", "Changelog"],
@@ -141,6 +154,7 @@ const leads = {
   changelog: "Release notes for Volts, starting with v0.1.4.",
   about: "Developer documentation for Volts JSON v1 and broker operation.",
   "whats-new": "Changes in v0.3.0 since tag v0.2.0. The changelog has the release notes.",
+  ...extraLeads,
   "use-cases": "Each page is a deployment pattern with real flags, client calls and limits.",
   "use-live-grid": "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
   "use-replication": "A second host needs the same keyed documents and a rehearsed promotion path.",
@@ -658,6 +672,39 @@ for (let i = 0; i < pageStarts.length; i++) {
   extracted[key] = chunk.trim();
 }
 
+if (!extracted.console.includes("console-watch-cli")) {
+  extracted.console = extracted.console.replace(
+    /<div class="pager">/,
+    `${consoleV030Sections()}<div class="pager">`,
+  );
+}
+if (!extracted.sdks.includes("sdks-live-conformance")) {
+  extracted.sdks = extracted.sdks.replace(
+    /<div class="pager">/,
+    `${sdksConformanceSection()}<div class="pager">`,
+  );
+}
+if (!extracted.recovery.includes("recovery-torn-tail")) {
+  extracted.recovery = extracted.recovery.replace(
+    /<blockquote>/,
+    `${recoveryPageExtra()}<blockquote>`,
+  );
+}
+if (!extracted.configuration.includes("configuration-native-codecs")) {
+  extracted.configuration = extracted.configuration.replace(
+    /<h2 id="configuration-resolve-overrides">/,
+    `${configurationNativeFlags()}<h2 id="configuration-resolve-overrides">`,
+  );
+}
+if (!extracted.typescript.includes("typescript-streaming")) {
+  extracted.typescript = extracted.typescript.replace(
+    /<h2 id="typescript-keep-replies-and-deliveries-separate">/,
+    `<h2 id="typescript-streaming">Streaming entry points<a class="anchor" href="#typescript/typescript-streaming">#</a></h2>
+<p>Wire: <code>VoltsSession.subscribe</code> / <code>unsubscribe</code> with <code>onData</code>. Application: <code>Client.connect</code>, then <code>Topic.watch</code> (snapshot-live SOW), <code>Topic.changes</code> / <code>changeBatches</code> (changefeed), and <code>Query.watch</code> (live query). See <a href="#sdks/sdks-live-conformance">conformance suite</a>.</p>
+<h2 id="typescript-keep-replies-and-deliveries-separate">`,
+  );
+}
+
 const proseFixes = [
   ["An reading book as of a cut", "A snapshot of current rows as of a cut"],
   ["FIFO reading per session", "FIFO order per session"],
@@ -702,6 +749,7 @@ function retitle(chunk, key, title) {
 }
 
 extracted.api = extracted.api.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.api}</div><div class="pager">`);
+generated.architecture = recoveryAugment(generated.architecture);
 extracted["architecture-detail"] = extracted["architecture-detail"].replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.architecture}</div><div class="pager">`);
 extracted.guides = extracted.guides.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.guides}</div><div class="pager">`);
 extracted.changelog = extracted.changelog.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.changelog}</div><div class="pager">`);
@@ -794,21 +842,10 @@ const home = `<section class="page home" data-key="home" id="page-home">
 
 const newPages = {
   roadmap: renderRoadmapBody(roadmapData),
-  "whats-new": `${codebox("Shell", "git log v0.2.0..v0.3.0 --oneline")}
-<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.3.0">v0.3.0</a> since tag v0.2.0. The <a href="#changelog">changelog</a> has the release notes.</p>
-<h2 id="whats-new-shipped">Shipped capabilities<a class="anchor" href="#whats-new/whats-new-shipped">#</a></h2>
-<p>v0.3.0 adds opt-in SBE and Protobuf broker codecs (#552), all off unless the broker is built with <code>native-codecs</code> and started with the codec flags. JSON remains the default wire protocol. The console gains subscription isolation, live filter preview, pin-and-compare, recipe checks, topic streaming to shell tools, starter exports, schema review, symbol lists, declared-schema inspection and qualification tests (#556–#567). Eight SDKs share a live JSON conformance suite and streaming session entry points (#583–#598). VOLTS Connect adds offline plan inspection (#565), authenticated operations with durable replay (#569) and runtime fencing fixes (#568). See <a href="#changelog">Changelog</a>.</p>
-<p>v0.2.0 added five Desk Performance broker switches, all off by default, and VOLTS Connect F00–F06 in a separate <code>connect/</code> workspace.</p>
-<h2 id="whats-new-docs">New documentation<a class="anchor" href="#whats-new/whats-new-docs">#</a></h2>
-<p>This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.</p>
-<h2 id="whats-new-gates">Remaining qualification<a class="anchor" href="#whats-new/whats-new-gates">#</a></h2>
-<p>The paired performance gate, 500-user screen and 24-hour soak remain open. See <a href="#changelog">Changelog</a>.</p>
-<h2 id="whats-new-query">Query builders<a class="anchor" href="#whats-new/whats-new-query">#</a></h2>
-<p><a href="#query-builders">Query builders</a> · <a href="#query">Query with the fluent builder</a> · <a href="#examples/typescript-query">TypeScript query example</a></p>
-<h2 id="whats-new-dx">Negotiated application APIs<a class="anchor" href="#whats-new/whats-new-dx">#</a></h2>
-<p><a href="#views">Views, joins and SQL Studio</a> · <a href="#api">API reference</a> · <a href="#changelog">Changelog</a></p>
-<h2 id="whats-new-use">Use cases<a class="anchor" href="#whats-new/whats-new-use">#</a></h2>
-<p><a href="#use-cases">Use cases</a></p>`,
+  "whats-new": `${codebox("Shell", "git log v0.2.0..v0.3.0 --merges --oneline | head")}${whatsNewV030()}
+<h2 id="whats-new-v020">Earlier: v0.2.0 highlights<a class="anchor" href="#whats-new/whats-new-v020">#</a></h2>
+<p>Desk Performance switches (off by default), query builders, use-case chapters, and Connect F00–F06 workspace scaffolding. See <a href="#changelog">Changelog</a> for v0.2.0 detail.</p>`,
+  ...extraPages,
   query: `${codebox("TypeScript", `const page = await topic.query().where(eq("status", { type: "string", value: "ONLINE" }))
   .select("status", "value").orderBy("value", "desc").limit(20).get(20);`)}
 <p class="lead">TypeScript <code>Topic.query()</code> returns a fluent <code>Query</code>. Other SDKs send a JSON plan.</p>

@@ -52,7 +52,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await page.goto(origin + "#home");
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) => links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 54);
+  assert.equal(chapters.length, 64);
 
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
